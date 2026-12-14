@@ -17,3 +17,7 @@ notices.json
 backups/
 teams/
 glory.json.tmp
+
+# CS reuse state (team code persists across restarts; not a credential)
+team_reuse_state.json
+team_reuse_state.json.tmp

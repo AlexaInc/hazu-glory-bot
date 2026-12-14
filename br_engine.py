@@ -886,9 +886,57 @@ async def _get_total_match_count():
     async with _match_counter_lock:
         return sum(_match_counters.values())
 
+# --- CS squad-team reuse state (durable across panel restarts) ---------
+# The loop-until-pause directive needs reuse to survive restarts: the
+# team code + alive flag were memory-only, so a restart fell back to a
+# fresh invite re-form — which the server silently drops for members
+# still inside an existing team (invite-storm signature, 2026-12-14
+# 22:01+ live: cycles #5..#10, 1/4 joined, join-by-code refused).
+_REUSE_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 'team_reuse_state.json')
+
+
+def _reuse_state_apply(ts: dict, gid: str) -> None:
+    """Restore persisted reuse fields into a freshly created team state."""
+    try:
+        with open(_REUSE_STATE_FILE, 'r', encoding='utf-8') as f:
+            saved = (json.load(f) or {}).get(gid) or {}
+    except Exception:
+        return
+    if saved.get('persist_team_code'):
+        ts['persist_team_code'] = str(saved['persist_team_code'])
+        ts['squad_team_alive'] = bool(saved.get('squad_team_alive'))
+        ts['reuse_attempts'] = int(saved.get('reuse_attempts') or 0)
+
+
+def _reuse_state_save(ts: dict) -> None:
+    """Atomically persist reuse fields (best-effort; never raises)."""
+    try:
+        gid = str(ts.get('_group_id') or 'default')
+        try:
+            with open(_REUSE_STATE_FILE, 'r', encoding='utf-8') as f:
+                allst = json.load(f) or {}
+        except Exception:
+            allst = {}
+        allst[gid] = {
+            'persist_team_code': ts.get('persist_team_code'),
+            'squad_team_alive': bool(ts.get('squad_team_alive')),
+            'reuse_attempts': int(ts.get('reuse_attempts') or 0),
+            'at': time.time(),
+        }
+        tmp = _REUSE_STATE_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(allst, f, indent=1)
+        os.replace(tmp, _REUSE_STATE_FILE)
+    except Exception:
+        pass
+
+
 def _new_team_state():
     return {'peers': {}, 'known_uids': set(), 'fixed_leader': None, 'leader_uid': None, 'team_code': None, 'pk_code': None, 'searching': False, 'search_started_at': None, 'epoch': 0, 'consecutive_search_timeouts': 0, 'members': set(), 'confirmed_members': set(), 'last_accept': {}, 'ready_event': None, 'members_lock': asyncio.Lock(), 'lock': asyncio.Lock(), 'match_rooms': {}, 'room_desync': 0, 'room_shared': 0,
-            'mode_active': None, 'mode_pending': None, 'mode_applied_at': None, 'mode_switches': 0}
+            'mode_active': None, 'mode_pending': None, 'mode_applied_at': None, 'mode_switches': 0,
+            'squad_team_alive': False, 'persist_team_code': None, 'reuse_attempts': 0,
+            '_group_id': None}
 
 async def _trigger_squad_restart(ts: dict, reason: str='Squad restart'):
     async with ts['lock']:
@@ -906,6 +954,8 @@ async def _trigger_squad_restart(ts: dict, reason: str='Squad restart'):
     await _team_member_reset(keep_leader=False, ts=ts)
     print_warning(f"[SQUAD] {reason} (cycle #{ts['epoch']})")
 _team_state = _new_team_state()
+_team_state['_group_id'] = 'default'
+_reuse_state_apply(_team_state, 'default')
 _team_states: Dict[str, dict] = {'default': _team_state}
 
 def request_mode_switch(group_id: Optional[str] = None, mode: str = DEFAULT_MODE) -> dict:
@@ -945,6 +995,8 @@ def _get_team_state(group_id: Optional[str]=None) -> dict:
     gid = str(group_id or 'default')
     if gid not in _team_states:
         _team_states[gid] = _new_team_state()
+        _team_states[gid]['_group_id'] = gid
+        _reuse_state_apply(_team_states[gid], gid)
     return _team_states[gid]
 
 async def _team_member_join(uid, ts=None, confirmed: bool=False):
@@ -5479,6 +5531,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                 async with ts['lock']:
                     if ts.get('persist_team_code'):
                         ts['squad_team_alive'] = True
+                        _reuse_state_save(ts)
             now_r = time.time()
             if now_r - _last_pm_refresh['t'] < 15.0:
                 return
@@ -5585,19 +5638,48 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                     _reuse_team = True
                     async with ts['lock']:
                         ts['team_code'] = _persist
-                        ts['squad_team_alive'] = False
+                        # squad_team_alive is NOT consumed here: it means
+                        # "server team is intact", which reuse confirms
+                        # rather than destroys. Consuming it made the NEXT
+                        # search-timeout restart fall through to a fresh
+                        # invite re-form (live22:01:53: search timeout ->
+                        # Forming team -> invite storm cycles #5..#10).
+                        # The reuse_attempts cap + reset-on-MATCH-FOUND
+                        # still bounds reuse (two misses -> full form).
                         ts['searching'] = False
                         ts['search_started_at'] = None
                         ts['last_accept'] = {}
                         ts['reuse_attempts'] = _reuse_n + 1
+                        _reuse_state_save(ts)
             await asyncio.sleep(TEAM_READY_DELAY)
             if _reuse_team:
                 print_success(f'[SQUAD] {uid_str} reusing intact CS squad team '
                               f'(attempt {_reuse_n + 1}/2, skip re-form)')
                 async with ts['lock']:
                     _rp = list(ts.get('peers', {}).keys())
+                    _leader_rejoin = (ts.get('leader_uid') == uid_str)
                 for _p in _rp:
                     await _team_member_join(_p, ts=ts, confirmed=True)
+                if _leader_rejoin and _persist:
+                    # Physical re-place: a prior invite-storm cycle may
+                    # have hopped the LEADER into a fresh empty team
+                    # (create succeeds, members never join). Local-only
+                    # joins would leave the leader searching outside the
+                    # intact team — rejoin it by code; members already
+                    # inside are unaffected.
+                    try:
+                        _rjp = join_team_by_code(_persist, current_key,
+                                                 current_iv,
+                                                 region=account_region,
+                                                 game_version=str(client_version or '1.132.21'))
+                        _w = _writer_ref['w']
+                        if _w and (not _w.is_closing()):
+                            _w.write(_rjp)
+                            await _w.drain()
+                            print_info(f'[SQUAD] leader rejoin-by-code sent '
+                                       f'(team {_persist})')
+                    except Exception as _rje:
+                        print_warning(f'[SQUAD] leader rejoin-by-code failed: {_rje}')
             else:
                 print_info(f'[SQUAD] Forming team ({n}/{TEAM_BOTS} online) · Leader: {uid_str}')
             if not _reuse_team:
@@ -5878,6 +5960,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                     # server silently drops (field evidence:
                                     # cycles with0 accepts).
                                     ts['persist_team_code'] = ts['team_code']
+                                    _reuse_state_save(ts)
                             if not search_logged:
                                 print_info(f'[SEARCH] Searching {MATCH_MODES.get(_mode, MATCH_MODES[DEFAULT_MODE])["label"]} match ({current_search_region}, 4/4 squad, {int(MATCH_SEARCH_TIMEOUT)}s timeout)...')
                                 search_logged = True
