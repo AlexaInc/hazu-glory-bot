@@ -234,6 +234,81 @@ class LoginPredicateTests(unittest.TestCase):
         self.assertFalse(pred(["[LOGIN] Guest u1..."], {"u1": "?", "u2": "?"}))
 
 
+class JoinCredentialTests(unittest.TestCase):
+    """Login-uid vs in-game-id token bridge (live bug2026-12-1414:59Z)."""
+
+    POOL = [{"uid": "8568141949", "account_id": "19431051351",
+             "region": "NA", "jwt_token": "pool-jwt",
+             "server_url": "https://x.example"}]
+
+    def test_live_token_under_in_game_id_is_found(self):
+        accounts = {"8568141949": {"token": ""},          # login-uid entry
+                    "19431051351": {"token": "live-jwt",  # worker's entry
+                                    "server_url": "https://y.example",
+                                    "region": "NA"}}
+        jwt, surl, region = test_flow.resolve_join_credentials(
+            "8568141949", "BR_RANKED", self.POOL, accounts)
+        self.assertEqual(jwt, "live-jwt")
+        self.assertEqual(surl, "https://y.example")
+        self.assertEqual(region, "NA")
+
+    def test_pool_creation_jwt_fallback(self):
+        jwt, surl, region = test_flow.resolve_join_credentials(
+            "8568141949", "BR_RANKED", self.POOL, {"8568141949": {}})
+        self.assertEqual(jwt, "pool-jwt")
+        self.assertEqual(region, "NA")
+
+    def test_token_direct_on_login_uid(self):
+        accounts = {"8568141949": {"token": "direct-jwt"}}
+        jwt, _, _ = test_flow.resolve_join_credentials(
+            "8568141949", "BR_RANKED", self.POOL, accounts)
+        self.assertEqual(jwt, "direct-jwt")
+
+    def test_no_token_anywhere(self):
+        jwt, _, _ = test_flow.resolve_join_credentials(
+            "999", "BR_RANKED", [], {})
+        self.assertEqual(jwt, "")
+
+
+class TeamUpAndStatusTests(unittest.TestCase):
+    """Status key-space + squad markers (live bugs 2026-12-1415:12Z)."""
+
+    def test_team_up_markers_both_paths(self):
+        self.assertTrue(test_flow.is_team_up_line(
+            "[TEAM g1] uid is Squad Leader! Creating BR squad..."))
+        self.assertTrue(test_flow.is_team_up_line(
+            "[TEAM g1] uid Accepted Squad Invite"))
+        self.assertTrue(test_flow.is_team_up_line(
+            "[SQUAD] Full team (4/4) ready!"))
+        self.assertTrue(test_flow.is_team_up_line(
+            "[SEARCH] Searching BR Ranked match (NA, 4/4 squad, 180s timeout)..."))
+        self.assertFalse(test_flow.is_team_up_line("[MOVE] #1 sent=5"))
+
+    def test_statuses_resolves_login_uid_to_game_id(self):
+        import tempfile, os, json
+        runner = test_flow.FlowRunner()
+
+        class _Rec(dict):
+            pass
+
+        class _BS:
+            accounts = {
+                # live record lives under the IN-GAME id (register_account
+                # pops the login-uid entry when auth_uid is supplied)
+                "19431000770": {"status": "IN_MATCH"},
+            }
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump([{"uid": "8568122843", "account_id": "19431000770"}], f)
+            path = f.name
+        try:
+            runner.bot_state = _BS()
+            runner._accounts_file = path
+            runner.squad_uids = ["8568122843"]
+            self.assertEqual(runner._statuses()["8568122843"], "IN_MATCH")
+        finally:
+            os.unlink(path)
+
+
 class MatchMarkerTests(unittest.TestCase):
     """Engine-accurate end/control markers (br_engine is the live path)."""
 

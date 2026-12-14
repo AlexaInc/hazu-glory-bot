@@ -92,6 +92,51 @@ def is_control_line(line: str) -> bool:
             or ("[CS]" in line and "skill" in line))
 
 
+def resolve_join_credentials(uid: str, mode: str, pool, accounts_map):
+    """Return (jwt, server_url, region) for a squad LOGIN uid.
+
+    The worker registers its live MajorLogin token under the IN-GAME id
+    (account_loop_guest -> register_account(uid=account_id)), while squad
+    and pool records are keyed by the LOGIN uid — a direct lookup misses
+    and reports "no token yet" even though the worker is online with a
+    fresh token (live evidence, BR_RANKED run 2026-12-14 14:59Z). Bridge
+    via the pool's account_id, then fall back to the pool's creation-time
+    jwt_token.
+    """
+    accounts_map = accounts_map or {}
+    rec = accounts_map.get(uid) or {}
+    jwt = str(rec.get("token") or "")
+    surl = str(rec.get("server_url") or "")
+    region = str(rec.get("region") or MODE_REGION.get(mode, "BD"))
+    if jwt:
+        return jwt, surl, region
+    aid, prec = "", {}
+    for r in (pool or []):
+        if str(r.get("uid")) == uid:
+            prec = r
+            aid = str(r.get("account_id") or "")
+            break
+    if aid:
+        grec = accounts_map.get(aid) or {}
+        jwt = str(grec.get("token") or "")
+        surl = surl or str(grec.get("server_url") or "")
+        region = str(grec.get("region") or region)
+        if jwt:
+            return jwt, surl, region
+    jwt = str(prec.get("jwt_token") or prec.get("token") or "")
+    surl = surl or str(prec.get("server_url") or "")
+    region = str(prec.get("region") or region)
+    return jwt, surl, region
+
+
+def is_team_up_line(line: str) -> bool:
+    """Pure: squad-formation evidence from EITHER coordinator path."""
+    return ("Accepted Squad Invite" in line
+            or "Squad Leader" in line          # app.py legacy coordinator
+            or "[SQUAD] Full team" in line     # br_engine coordinator
+            or "[SEARCH] Searching" in line)   # engine queue started
+
+
 def is_spawn_line(line: str) -> bool:
     """Pure: positive spawn/ingress evidence.
 
@@ -400,8 +445,21 @@ class FlowRunner:
         out = {}
         if not self.bot_state:
             return out
+        # register_account(auth_uid=...) POPS the login-uid entry and keeps
+        # the live record under the IN-GAME id (app.py) — resolve via pool.
+        idmap: Dict[str, str] = {}
+        try:
+            for rec in self._load_pool():
+                u = str(rec.get("uid") or "")
+                g = str(rec.get("account_id") or "")
+                if u and g:
+                    idmap[u] = g
+        except Exception:
+            pass
         for u in self.squad_uids:
-            rec = self.bot_state.accounts.get(u) or {}
+            g = idmap.get(u, u)
+            rec = (self.bot_state.accounts.get(g)
+                   or self.bot_state.accounts.get(u) or {})
             out[u] = str(rec.get("status") or "?")
         return out
 
@@ -603,34 +661,46 @@ class FlowRunner:
                   f"all4 online ({', '.join(self._statuses().values())})")
 
         # ---------- 4. JOIN GUILD: RequestJoinClan per squad account
-        self._set("join_guild", "running")
-        gj = await self._do_join_guild()
-        if gj is None:      # banned mid-step (handled inside)
-            return
-        if not await self._gate("join_guild"):
-            return
-        ok_n = sum(1 for v in gj.values() if v.get("ok"))
-        if ok_n == 0:
-            self._set("join_guild", "fail",
-                      f"no join accepted: {gj}")
-            self._last_error = "guild join failed"
-            return
-        self._set("join_guild",
-                  "pass" if ok_n == len(gj) else "warn",
-                  f"{ok_n}/{len(gj)} accepted guild {self.guild_id}: "
-                  + "; ".join(f"{u[-4:]}:{v['msg'] or 'OK'}"
-                              for u, v in gj.items()))
+        if str(self.guild_id).lower() in ("skip", "none", "0", ""):
+            # Explicit user-controlled skip (guild_id="skip"): recorded as
+            # SKIPPED, never "pass". Glory accrues per player uid; clan
+            # tracking requires a valid clan id for the region (none known
+            # for NA: RequestJoinClan -> NF_CLAN_CLAN_NOT_FOUND).
+            self._set("join_guild", "skipped",
+                      "guild_id=skip — clan stage not attempted "
+                      "(no valid clan id for region)")
+        else:
+            self._set("join_guild", "running")
+            gj = await self._do_join_guild()
+            if gj is None:      # banned mid-step (handled inside)
+                return
+            if not await self._gate("join_guild"):
+                return
+            ok_n = sum(1 for v in gj.values() if v.get("ok"))
+            if ok_n == 0:
+                self._set("join_guild", "fail",
+                          f"no join accepted: {gj}")
+                self._last_error = "guild join failed"
+                return
+            self._set("join_guild",
+                      "pass" if ok_n == len(gj) else "warn",
+                      f"{ok_n}/{len(gj)} accepted guild {self.guild_id}: "
+                      + "; ".join(f"{u[-4:]}:{v['msg'] or 'OK'}"
+                                  for u, v in gj.items()))
 
         # ---------- 5. TEAM UP: squad forms (invites/leader/members)
         self._set("team_up", "running")
         cur = self._log_cursor()
+        # Formation-time [EQUIP] markers (CS member equip) land inside the
+        # team-up window — reuse this cursor for the equip stage below so
+        # the CS hard gate sees them.
+        team_up_cur = cur
         r = await self._stage_wait(
             "team_up",
             lambda nl, st: (
                 sum(1 for s in st.values()
                     if s in ("IN_TEAM", "SEARCHING", "IN_MATCH")) >= 4
-                or any("Accepted Squad Invite" in m for m in nl)
-                or any("Squad Leader" in m for m in nl)),
+                or any(is_team_up_line(m) for m in nl)),
             # observed: first join-by-code cycle can stall >210s -> squad
             # auto-restart -> ONLINE ~+253s, then invites;300 was too tight
             420, cur)
@@ -648,7 +718,7 @@ class FlowRunner:
 
         # ---------- 6. EQUIP HOMER: observe [EQUIP] markers from squad flow
         self._set("equip_homer", "running")
-        cur = self._log_cursor()
+        cur = team_up_cur  # include formation-time [EQUIP] lines
         r = await self._stage_wait(
             "equip_homer",
             lambda nl, st: any("[EQUIP]" in m and "OK" in m for m in nl),
@@ -677,9 +747,14 @@ class FlowRunner:
         # ---------- 7. MATCHMAKING: search -> match found
         self._set("matchmaking", "running")
         cur = self._log_cursor()
+        # IN_MATCH status counts too: the [MATCH FOUND] line for the
+        # CURRENT match can predate this stage's cursor (live evidence
+        # 15:21–15:30Z: squad found a match seconds after team_up, while
+        # the equip stage was still running its window).
         r = await self._stage_wait(
             "matchmaking",
-            lambda nl, st: any("[MATCH FOUND]" in m for m in nl),
+            lambda nl, st: (any("[MATCH FOUND]" in m for m in nl)
+                            or any(s == "IN_MATCH" for s in st.values())),
             300, cur)
         if r == "ban":
             return
@@ -855,13 +930,14 @@ class FlowRunner:
     async def _do_join_guild(self) -> Optional[Dict[str, dict]]:
         out: Dict[str, dict] = {}
         for uid in self.squad_uids:
-            rec = (self.bot_state.accounts.get(uid) or {}) if \
-                self.bot_state else {}
             team_rec = self._team_rec(uid)
-            jwt = str(rec.get("token") or team_rec.get("jwt_token") or "")
-            surl = str(rec.get("server_url") or
-                       team_rec.get("server_url") or "")
-            region = str(rec.get("region") or MODE_REGION.get(self.mode, "BD"))
+            jwt, surl, region = resolve_join_credentials(
+                uid, self.mode, self._load_pool(),
+                (self.bot_state.accounts if self.bot_state else {}))
+            if not jwt:
+                # last resort: team-file record (legacy squads)
+                jwt = str(team_rec.get("jwt_token") or "")
+                surl = surl or str(team_rec.get("server_url") or "")
             if not jwt:
                 out[uid] = {"ok": False, "msg": "no token yet"}
                 continue
