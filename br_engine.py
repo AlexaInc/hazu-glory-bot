@@ -37,7 +37,8 @@ from Crypto.Util.Padding import pad
 from protobuf_decoder.protobuf_decoder import Parser
 from message_ids import MESSAGE_ID_TO_NAME
 from cs_state import (CSMatchStateMachine, build_homer_content,
-                      parse_gri_phase, SKILL_HOMER)
+                      parse_gri_phase, SKILL_HOMER, _join_identity,
+                      _subject_entity)
 try:
     import JXETeam_pb2 as JXE_XT
     import JXEFF_pb2 as JXE_X
@@ -3860,7 +3861,42 @@ def build_match_auth_datagram(token, account_id, region='BD', ts=None):
     return bytes(out)
 
 
-async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, account_id, player_region, client_version, key, iv, match_index, on_match_complete=None, bot_uid=None, cs_mode=False, mode_label='', auth_token=None):
+def squad_wipe_complete(squad_uids, dead_uids, spawned_uids, now, t0, grace_s=60.0):
+    """True when every squad member is out of the match -> honest early end.
+
+    Directive (2026-12-14, user watching a live SG match): once ALL
+    teammates are dead the match is over for the squad — do not idle until
+    the real room closes minutes later.
+
+    A member is 'out' when observed dead (RUDP_DEAD/107 attributed via the
+    cmd-101 identity map), or when they never spawned and the spawn grace
+    expired (join-never-initialized clients — the stuck-loading case).
+    Guards, all enforced:
+      * >= 2 squad members in the snapshot (never fire solo/unknown)
+      * at least one death OBSERVED — an all-stuck squad (nobody spawned,
+        nobody died) must fall back to the idle close, never claim a wipe
+      * any spawned member still alive blocks the close
+      * within grace_s of match start an unspawned member may still load
+    Offline-tested only (tests/test_squad_wipe.py); live verification pending.
+    """
+    squad = {str(u) for u in (squad_uids or ()) if str(u) != ''}
+    dead = {str(u) for u in (dead_uids or ()) if str(u) != ''}
+    spawned = {str(u) for u in (spawned_uids or ()) if str(u) != ''}
+    if len(squad) < 2:
+        return False
+    if not (dead & squad):
+        return False
+    for u in squad:
+        if u in dead:
+            continue
+        if u in spawned:
+            return False
+        if now - t0 <= grace_s:
+            return False
+    return True
+
+
+async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, account_id, player_region, client_version, key, iv, match_index, on_match_complete=None, bot_uid=None, cs_mode=False, mode_label='', auth_token=None, squad_uids=(), team_state=None):
     global _LIVE_UDP_GAMES
     _LIVE_UDP_GAMES += 1
     t0 = time.time()
@@ -3948,6 +3984,22 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                     pass
 
 
+        async def _squad_status_loop():
+            """Publish own spawn to the shared team set and re-check the
+            squad-wipe close when the spawn grace expires (stuck-loading
+            members never publish, so a wiped squad still completes)."""
+            while (not ping_stop.is_set()) and (not local_closed):
+                try:
+                    if move_state.server_pos is not None and bot_uid:
+                        _spawned_ref.add(str(bot_uid))
+                    if squad_wipe_complete(_squad_uid_set, _squad_dead, _spawned_ref,
+                                           time.time(), t0):
+                        _close_squad_wiped()
+                        return
+                except Exception:
+                    pass
+                await asyncio.sleep(2.0)
+
         async def _c2s_clock_tick_loop():
             """C2S UDP_SYNC_SERVER_TIME (cmd2000) — REF/ZX: the phone sends
             this every ~1.85s with body=uleb(tick) (0, 60, 120, ...).
@@ -3989,6 +4041,42 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
         # Reliable C2S order counter: startup consumed oids 0..len(thunder_list)
         # (447 parts + 448), so the next reliable frame (skill 248) starts here.
         c2s_order = len(thunder_list) + 1
+
+        # ---- squad-wipe tracking (2026-12-14 directive) --------------------
+        # _full_to_uid: full entity id -> uid learned from RUDP_PLAYER_JOIN
+        # (cmd101) broadcasts; _squad_dead: squad uids observed dead from
+        # RUDP_DEAD (cmd107); _spawned_ref: SHARED set (team_state) of squad
+        # uids whose own-state arrived — stuck-loading members never enter it.
+        _squad_uid_set = {str(u) for u in (squad_uids or ()) if str(u) != ''}
+        _squad_dead = set()
+        _full_to_uid = {}
+        _spawned_ref = set()
+        if team_state is not None:
+            try:
+                _spawned_ref = team_state.setdefault('match_spawned', set())
+            except Exception:
+                _spawned_ref = set()
+
+        def _close_squad_wiped():
+            nonlocal completed, local_closed
+            if completed or local_closed:
+                return
+            print_success(f'[MATCH #{match_index}] Squad wiped ({len(_squad_dead)}/{len(_squad_uid_set)} down) '
+                          f'-> marking match end (all teammates out)')
+            completed = True
+            local_closed = True
+            try:
+                anti_stop.set()
+                move_stop.set()
+                ping_stop.set()
+            except Exception:
+                pass
+            if transport is not None:
+                try:
+                    transport.close()
+                except Exception:
+                    pass
+            wake_event.set()
 
         def _on_datagram(resp, saddr):
             nonlocal last_activity, consecutive_resets, ack_state, join_match_rcv, completed, local_closed
@@ -4042,6 +4130,15 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                 return
             if cmd == 101:
                 try:
+                    # RUDP_PLAYER_JOIN prefix: (uid, samo_id, full entity,
+                    # name) — map full entity -> uid so RUDP_DEAD subjects
+                    # can be attributed to squad members.
+                    _ident101 = _join_identity(frame.get('content') or b'')
+                    if _ident101 is not None:
+                        _full_to_uid[int(_ident101[1])] = str(_ident101[0])
+                except Exception:
+                    pass
+                try:
                     # Dynamic reliable ack (reference behaviour: every
                     # incoming reliable frame is acked with orderId+1).
                     _oid101 = frame.get('orderId')
@@ -4053,6 +4150,21 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                 except Exception:
                     pass
                 return
+            if cmd == 107:  # RUDP_DEAD — final death; NOT a match end by itself
+                try:
+                    _subj107 = _subject_entity(frame.get('content') or b'')
+                    if _subj107 is not None and _squad_uid_set:
+                        _victim = _full_to_uid.get(int(_subj107))
+                        if _victim is not None and _victim in _squad_uid_set \
+                                and _victim not in _squad_dead:
+                            _squad_dead.add(_victim)
+                            print_info(f'[MATCH #{match_index}] squad member {_victim} down '
+                                       f'({len(_squad_dead)}/{len(_squad_uid_set)})')
+                            if squad_wipe_complete(_squad_uid_set, _squad_dead, _spawned_ref,
+                                                   time.time(), t0):
+                                _close_squad_wiped()
+                except Exception:
+                    pass
             pt = _sync_classify(frame)
             if frame.get('cmd') == 130:
                 _send_loading_end('cmd130')
@@ -4271,6 +4383,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                     print_success(f'[MATCH #{match_index}] Startup delivered')
                     _send_loading_end('startup')
                     _to_cancel.append(asyncio.create_task(_loading_end_retry_loop()))
+                    _to_cancel.append(asyncio.create_task(_squad_status_loop()))
                     # GS handshake step 2/2: loading complete -> ready to start
                     # the round (Proto_GS_START_GAME_READY=18).
                     if GS_HANDSHAKE_ENABLED and bot_uid:
@@ -6032,7 +6145,16 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                     bot_state.increment_match_started()
                                 except Exception:
                                     pass
-                                new_match = asyncio.create_task(play_game(server_ip_port, thunder, sharma, udp_key, match_code, effective, current_search_region, client_version, current_key, current_iv, match_index=match_index, on_match_complete=trigger_post_match_refresh, bot_uid=uid_str, cs_mode=bool(_cs_flag), mode_label=_mode, auth_token=token))
+                                try:
+                                    async with ts['members_lock']:
+                                        _sq_wipe = ({str(m) for m in ts.get('members', set())}
+                                                    | {str(m) for m in ts.get('confirmed_members', set())})
+                                    if ts.get('leader_uid'):
+                                        _sq_wipe.add(str(ts['leader_uid']))
+                                except Exception:
+                                    _sq_wipe = set()
+                                _sq_wipe.add(uid_str)
+                                new_match = asyncio.create_task(play_game(server_ip_port, thunder, sharma, udp_key, match_code, effective, current_search_region, client_version, current_key, current_iv, match_index=match_index, on_match_complete=trigger_post_match_refresh, bot_uid=uid_str, cs_mode=bool(_cs_flag), mode_label=_mode, auth_token=token, squad_uids=sorted(_sq_wipe), team_state=ts))
                                 register_match_task(uid_str, new_match)
                                 if current_account_data and current_account_data.get('auth_uid'):
                                     register_match_task(str(current_account_data['auth_uid']), new_match)
