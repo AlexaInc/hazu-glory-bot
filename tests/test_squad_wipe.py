@@ -21,7 +21,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from br_engine import squad_wipe_complete  # noqa: E402
+from br_engine import squad_wipe_complete, squad_close_allowed  # noqa: E402
 
 T0 = 1_000.0
 
@@ -91,6 +91,48 @@ class SquadWipeTests(unittest.TestCase):
         self.assertFalse(squad_wipe_complete(squad, dead, spawned, T0 + 60, T0, grace_s=60))
         # just past grace -> fires (4 never spawned -> counted out)
         self.assertTrue(squad_wipe_complete(squad, dead, spawned, T0 + 61, T0, grace_s=60))
+
+
+class SquadCloseAllowedTests(unittest.TestCase):
+    """Per-mode gate: BR closes immediately, CS waits out the round quiet."""
+
+    SQUAD = ["1", "2", "3", "4"]
+    DEAD = {"1", "2", "3", "4"}
+    SPAWNED = {"1", "2", "3", "4"}
+
+    def test_br_closes_immediately(self):
+        out = squad_wipe_complete(self.SQUAD, self.DEAD, self.SPAWNED, T0 + 300, T0)
+        self.assertTrue(out)
+        self.assertTrue(squad_close_allowed(False, out, T0 + 299, T0 + 300))
+
+    def test_cs_blocked_within_quiet(self):
+        # lost round 1: all out, but the next round may still start
+        out = squad_wipe_complete(self.SQUAD, self.DEAD, self.SPAWNED, T0 + 300, T0)
+        self.assertTrue(out)
+        self.assertFalse(squad_close_allowed(True, out, T0 + 295, T0 + 300))
+
+    def test_cs_allowed_after_quiet(self):
+        # series decided: no phase/result/revive/death for quiet_s
+        out = squad_wipe_complete(self.SQUAD, self.DEAD, self.SPAWNED, T0 + 300, T0)
+        self.assertTrue(out)
+        self.assertTrue(squad_close_allowed(True, out, T0 + 280, T0 + 300))
+
+    def test_not_out_never_allowed(self):
+        alive = squad_wipe_complete(self.SQUAD, {"1"}, self.SPAWNED, T0 + 300, T0)
+        self.assertFalse(alive)
+        self.assertFalse(squad_close_allowed(False, alive, T0, T0 + 999))
+        self.assertFalse(squad_close_allowed(True, alive, T0, T0 + 999))
+
+    def test_cs_new_round_clears_dead_blocks_close(self):
+        # round 1 wipe -> engine clears dead on the round-2 phase change ->
+        # squad reads as out=False again, so no close can fire mid-series.
+        dead = set(self.DEAD)
+        out1 = squad_wipe_complete(self.SQUAD, dead, self.SPAWNED, T0 + 300, T0)
+        self.assertTrue(out1)  # (would fire in BR)
+        dead.clear()           # new round (engine does this on phase change)
+        out2 = squad_wipe_complete(self.SQUAD, dead, self.SPAWNED, T0 + 310, T0)
+        self.assertFalse(out2)
+        self.assertFalse(squad_close_allowed(True, out2, T0 + 310, T0 + 330))
 
 
 if __name__ == "__main__":

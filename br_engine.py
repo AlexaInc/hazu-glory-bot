@@ -121,6 +121,9 @@ NEW_MATCH_DELAY = 0.005
 MAX_CONCURRENT_MATCHES = 0
 MAX_MATCH_DURATION = 1500
 MATCH_IDLE_TIMEOUT = 22.0
+# CS: a lost round respawns the whole squad next round — 'all out' only
+# means the SERIES is over once round events go quiet this long.
+CS_SERIES_QUIET_S = 20.0
 EXP_REFRESH_INTERVAL = 30.0
 EXP_REFRESH_AFTER_MATCH_DELAY = 4.0
 MAX_CONSECUTIVE_PARSE_FAILURES = 5
@@ -3896,6 +3899,28 @@ def squad_wipe_complete(squad_uids, dead_uids, spawned_uids, now, t0, grace_s=60
     return True
 
 
+# CS round-boundary events that keep the series 'alive' for the quiet gate.
+_CS_ROUND_RESULT_CMDS = frozenset((415, 416, 463))  # CURROUND_RESULT x2, CSSO_ROUND_RESULT
+
+
+def squad_close_allowed(cs_mode, squad_out, last_round_event, now,
+                        quiet_s=CS_SERIES_QUIET_S):
+    """Gate the squad-wipe close per mode (CS support, 2026-12-14).
+
+    BR: an out squad closes immediately (the original directive).
+    CS: every lost round respawns the squad, so 'all out' recurs each
+    round — closing on it would end the match after round 1. Only close
+    once round/phase/revive/death events have gone quiet for quiet_s
+    seconds: the series is decided and the room is only lingering.
+    Offline-tested (tests/test_squad_wipe.py); live verification pending.
+    """
+    if not squad_out:
+        return False
+    if not cs_mode:
+        return True
+    return (now - last_round_event) >= quiet_s
+
+
 async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, account_id, player_region, client_version, key, iv, match_index, on_match_complete=None, bot_uid=None, cs_mode=False, mode_label='', auth_token=None, squad_uids=(), team_state=None):
     global _LIVE_UDP_GAMES
     _LIVE_UDP_GAMES += 1
@@ -3992,8 +4017,10 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                 try:
                     if move_state.server_pos is not None and bot_uid:
                         _spawned_ref.add(str(bot_uid))
-                    if squad_wipe_complete(_squad_uid_set, _squad_dead, _spawned_ref,
-                                           time.time(), t0):
+                    if squad_close_allowed(cs_mode,
+                                           squad_wipe_complete(_squad_uid_set, _squad_dead,
+                                                               _spawned_ref, time.time(), t0),
+                                           _round_ev[0], time.time()):
                         _close_squad_wiped()
                         return
                 except Exception:
@@ -4051,6 +4078,8 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
         _squad_dead = set()
         _full_to_uid = {}
         _spawned_ref = set()
+        _round_ev = [t0]      # last CS round/phase/result/revive/death event
+        _cs_round = [-1]      # last seen CS round_no (clears dead on change)
         if team_state is not None:
             try:
                 _spawned_ref = team_state.setdefault('match_spawned', set())
@@ -4107,8 +4136,23 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                         _ph = parse_gri_phase(frame.get('content') or b'')
                         if _ph is not None:
                             cs_sm.observe_phase(_ph[0], _ph[1], time.time())
+                            _round_ev[0] = time.time()
+                            if _ph[1] != _cs_round[0]:
+                                # new round -> the whole squad respawns:
+                                # stale deaths must not read as a wipe.
+                                _cs_round[0] = _ph[1]
+                                _squad_dead.clear()
                     else:
                         cs_sm.on_frame(cmd, frame.get('content') or b'', time.time())
+                        if cmd == 393:  # RUDP_NOTIFYREVIVE
+                            _round_ev[0] = time.time()
+                            _rv = _subject_entity(frame.get('content') or b'')
+                            if _rv is not None:
+                                _rvu = _full_to_uid.get(int(_rv))
+                                if _rvu:
+                                    _squad_dead.discard(_rvu)
+                        elif cmd in _CS_ROUND_RESULT_CMDS:
+                            _round_ev[0] = time.time()
                 except Exception:
                     pass
             # Match end is cmd 103 (RUDP_MATCH_END) per the protocol catalog.
@@ -4152,6 +4196,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                 return
             if cmd == 107:  # RUDP_DEAD — final death; NOT a match end by itself
                 try:
+                    _round_ev[0] = time.time()
                     _subj107 = _subject_entity(frame.get('content') or b'')
                     if _subj107 is not None and _squad_uid_set:
                         _victim = _full_to_uid.get(int(_subj107))
@@ -4160,8 +4205,10 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                             _squad_dead.add(_victim)
                             print_info(f'[MATCH #{match_index}] squad member {_victim} down '
                                        f'({len(_squad_dead)}/{len(_squad_uid_set)})')
-                            if squad_wipe_complete(_squad_uid_set, _squad_dead, _spawned_ref,
-                                                   time.time(), t0):
+                            if squad_close_allowed(cs_mode,
+                                                   squad_wipe_complete(_squad_uid_set, _squad_dead,
+                                                                       _spawned_ref, time.time(), t0),
+                                                   _round_ev[0], time.time()):
                                 _close_squad_wiped()
                 except Exception:
                     pass
