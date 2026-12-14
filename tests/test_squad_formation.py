@@ -13,6 +13,7 @@ modes during real-server validation.
 """
 import os
 import sys
+import math
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -135,6 +136,73 @@ class FormationLeaderTests(unittest.TestCase):
         roster = {1: "222", 2: "333"}
         self.assertIsNone(E.formation_leader_pos((0.0, 0.0, 0.0), other,
                                                  roster, self.SQUAD, "111"))
+
+
+class EnemyChaseTargetTests(unittest.TestCase):
+    """enemy_chase_target — REF gtp skilluse.py chase/orbit priority."""
+
+    SQUAD = {"111", "222"}
+    MY = (0.0, 40.0, 0.0)
+
+    def test_no_enemy_returns_none(self):
+        # Only known teammates -> no enemy engagement, formation fallback.
+        other = {1: {"pos": (100.0, 40.0, 100.0)}}
+        roster = {1: "222"}
+        self.assertIsNone(E.enemy_chase_target(self.MY, other, roster,
+                                               self.SQUAD, "111", 0.0, 0.16))
+
+    def test_empty_inputs_return_none(self):
+        self.assertIsNone(E.enemy_chase_target(self.MY, {}, {}, self.SQUAD,
+                                               "111", 0.0, 0.16))
+        self.assertIsNone(E.enemy_chase_target(self.MY, {1: {"pos": (9.0, 0.0, 9.0)}},
+                                               {1: "999"}, set(), "111", 0.0, 0.16))
+        self.assertIsNone(E.enemy_chase_target(None, {1: {"pos": (9.0, 0.0, 9.0)}},
+                                               {1: "999"}, self.SQUAD, "111", 0.0, 0.16))
+
+    def test_far_enemy_chases_position(self):
+        # Beyond CS_ORBIT_START_DIST: aim straight at the enemy, keep angle.
+        other = {3: {"pos": (1000.0, 40.0, 0.0)}, 4: {"pos": (3000.0, 40.0, 0.0)}}
+        roster = {3: "777", 4: "888"}
+        tgt, ang, orbiting = E.enemy_chase_target(self.MY, other, roster,
+                                                  self.SQUAD, "111", 1.25, 0.16)
+        self.assertFalse(orbiting)
+        self.assertEqual(ang, 1.25)
+        # Nearest enemy (sid 3) is the target, y stays on our ground plane.
+        self.assertEqual(tgt, (1000.0, 40.0, 0.0))
+
+    def test_close_enemy_orbits_on_ring(self):
+        # Inside CS_ORBIT_START_DIST: point on the CS_ORBIT_RADIUS ring,
+        # angle advanced by CS_ORBIT_SPEED * dt.
+        ex, ez = 200.0, 0.0
+        other = {3: {"pos": (ex, 40.0, ez)}}
+        roster = {3: "777"}
+        dt = 0.5
+        start_ang = 0.5
+        tgt, ang, orbiting = E.enemy_chase_target(self.MY, other, roster,
+                                                  self.SQUAD, "111", start_ang, dt)
+        self.assertTrue(orbiting)
+        self.assertAlmostEqual(ang, start_ang + E.CS_ORBIT_SPEED * dt, places=9)
+        radius = math.hypot(tgt[0] - ex, tgt[2] - ez)
+        self.assertAlmostEqual(radius, E.CS_ORBIT_RADIUS, places=6)
+        self.assertEqual(tgt[1], 40.0)
+
+    def test_nearest_enemy_wins(self):
+        other = {3: {"pos": (700.0, 0.0, 0.0)},    # known enemy, nearer
+                 4: {"pos": (-900.0, 0.0, 0.0)},   # known enemy, farther
+                 5: {"pos": (50.0, 0.0, 50.0)}}    # teammate (in squad)
+        roster = {3: "777", 4: "888", 5: "222"}
+        tgt, _ang, orb = E.enemy_chase_target(self.MY, other, roster,
+                                              self.SQUAD, "111", 0.0, 0.16)
+        self.assertFalse(orb)  # 700 > CS_ORBIT_START_DIST -> chase mode
+        self.assertEqual(tgt[0], 700.0)  # nearest non-squad known player
+
+    def test_unknown_roster_and_self_skipped(self):
+        # Unknown roster sid (possible teammate) and self are never targets.
+        other = {1: {"pos": (60.0, 0.0, 60.0)},     # roster missing -> skip
+                 2: {"pos": (70.0, 0.0, 70.0)}}     # roster says self -> skip
+        roster = {2: "111"}
+        self.assertIsNone(E.enemy_chase_target(self.MY, other, roster,
+                                               self.SQUAD, "111", 0.0, 0.16))
 
 
 if __name__ == "__main__":

@@ -3658,6 +3658,60 @@ def formation_leader_pos(my_pos, other_players, roster_full, squad_uids, self_ui
     return best
 
 
+# CS enemy engagement (REF gtp skilluse.py live CS path: "Enemy CHASE ->
+# ORBIT", capture-derived constants). Their priority order is enemy chase/
+# orbit, then safe zone (cmd117), then wide patrol; we adopt the enemy
+# priority only — no cmd117 zone parser exists here, and the existing
+# formation/random-walk remains the no-enemy fallback so bootstrap, solo
+# and decode-miss movement never regress.
+CS_ORBIT_START_DIST = 500.0    # beyond: straight chase (their ORBIT_START_DIST)
+CS_ORBIT_RADIUS = 350.0        # orbit circle radius around the enemy
+CS_ORBIT_SPEED = 3.0           # rad/s (their ORBIT_SPEED)
+
+
+def enemy_chase_target(my_pos, other_players, roster_full, squad_uids,
+                       self_uid, orbit_angle, dt_s):
+    """Nearest known-enemy chase/orbit aim point (REF skilluse.py).
+
+    Enemy = a cmd2012/2014 player whose roster uid is known and outside
+    our squad. Unknown-roster sids are SKIPPED, not treated as enemies
+    (their live rule is unknown=enemy because their join parse fills every
+    roster entry; here a roster gap could be a teammate, and chasing a
+    teammate is worse than ignoring an ambiguous contact — documented
+    deviation). Beyond CS_ORBIT_START_DIST returns the enemy position
+    (chase); inside returns a point on the CS_ORBIT_RADIUS circle, angle
+    advanced by CS_ORBIT_SPEED * dt_s. Pure; tested in
+    tests/test_squad_formation.py. Returns (target_xyz, new_angle,
+    orbiting) or None when no known enemy exists.
+    """
+    squad = {str(u) for u in (squad_uids or ()) if str(u) != ''}
+    if not squad or not my_pos:
+        return None
+    best = None
+    best_d = None
+    for sid, pv in (other_players or {}).items():
+        pu = (roster_full or {}).get(sid)
+        if not pu or pu in squad or pu == str(self_uid or ''):
+            continue
+        pp = pv.get('pos') if isinstance(pv, dict) else None
+        if not pp:
+            continue
+        d = math.hypot(pp[0] - my_pos[0], pp[2] - my_pos[2])
+        if best_d is None or d < best_d:
+            best_d = d
+            best = pp
+    if best is None:
+        return None
+    if best_d > CS_ORBIT_START_DIST:
+        # Far: straight chase (their first-round style closes the distance).
+        return (best[0], my_pos[1], best[2]), orbit_angle, False
+    # Close: circle the enemy on the orbit ring.
+    ang = orbit_angle + CS_ORBIT_SPEED * max(0.0, float(dt_s))
+    tgt = (best[0] + CS_ORBIT_RADIUS * math.cos(ang), my_pos[1],
+           best[2] + CS_ORBIT_RADIUS * math.sin(ang))
+    return tgt, ang, True
+
+
 def zigzag_decode(n):
     return n >> 1 ^ -(n & 1)
 
@@ -3932,12 +3986,16 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
     _leader_off = (0.0, 0.0)
     _leader_off_until = 0.0
     _form_logged = [False]
+    _orbit = [0.0]        # enemy-orbit angle (enemy_chase_target state)
+    _emy_logged = [False]
     while not stop_event.is_set():
         now = time.time()
         dt_ms = max(10.0, (now - last_send) * 1000.0)
         last_send = now
         if cs_sm is not None and not cs_sm.allows_movement():
-            # CS: hold position during spawn/buy and round-end phases.
+            # CS: hold only after MATCH_END — allows_movement() documents
+            # why phase holds deadlock bootstrap (the server waits for our
+            # cmd-2001 traffic before echoing own-state; live 2026-12-11).
             if await wait(0.5):
                 return
             continue
@@ -3957,13 +4015,35 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
             pose = 5 if px_state == 4 else 0
             heading += random.uniform(-0.08, 0.08)
         else:
-            # Squad formation (2026-12-14, REF plan()): when a teammate's
-            # position is known from cmd2012/2014, aim at nearest teammate
-            # + own slot offset — the squad moves as one. Falls back to the
-            # existing random walk when no formation data exists (bootstrap,
-            # solo, decode miss) so current movement never regresses.
+            # CS enemy engagement (REF gtp skilluse.py live CS path):
+            # nearest known enemy — chase straight beyond CS_ORBIT_START_DIST,
+            # orbit the enemy inside it. Formation below stays the fallback
+            # when no known enemy exists (bootstrap, solo, decode miss, BR)
+            # so current movement never regresses.
             _form_aim = None
-            if _squad_set:
+            _used_enemy = False
+            _emy_orbit = False
+            if cs_sm is not None and _squad_set:
+                _emy = enemy_chase_target(pos, state.other_players,
+                                          state.roster_full, _squad_set,
+                                          _self_uid, _orbit[0],
+                                          dt_ms / 1000.0)
+                if _emy is not None:
+                    _orbit[0] = _emy[1]
+                    _form_aim = _emy[0]
+                    _used_enemy = True
+                    _emy_orbit = bool(_emy[2])
+                    if not _emy_logged[0]:
+                        _emy_logged[0] = True
+                        _ed = int(math.hypot(_form_aim[0] - pos[0],
+                                             _form_aim[2] - pos[2]))
+                        print_info(f'[MOVE]{label} enemy '
+                                   f'{"orbit" if _emy_orbit else "chase"} '
+                                   f'dist={_ed}m')
+            if _form_aim is None and _squad_set:
+                # Squad formation (2026-12-14, REF plan()): when a teammate's
+                # position is known from cmd2012/2014, aim at nearest teammate
+                # + own slot offset — the squad moves as one.
                 _lead = formation_leader_pos(pos, state.other_players,
                                              state.roster_full, _squad_set,
                                              _self_uid)
@@ -3977,7 +4057,10 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
                             LEADER_SLOT_REFRESH_MIN, LEADER_SLOT_REFRESH_MAX))
                     _form_aim = (_lead[0] + _leader_off[0], pos[1],
                                  _lead[2] + _leader_off[1])
-            if _form_aim is not None:
+            if _used_enemy:
+                target = _form_aim
+                target_set_at = now
+            elif _form_aim is not None:
                 if not _form_logged[0]:
                     _form_logged[0] = True
                     _fd = int(math.hypot(_form_aim[0] - pos[0],
@@ -3993,7 +4076,10 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
                 target_set_at = now
             dx = target[0] - pos[0]
             dz = target[2] - pos[2]
-            if math.hypot(dx, dz) < 120.0:
+            # Orbit tracking needs a tighter stop radius than plain walking,
+            # otherwise the bot parks on the ring point instead of circling.
+            _stop_d = 40.0 if (_used_enemy and _emy_orbit) else 120.0
+            if math.hypot(dx, dz) < _stop_d:
                 target = None
                 move_input = (0, 0)
                 vel = (0, 0, 0)
