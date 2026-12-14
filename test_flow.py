@@ -798,27 +798,32 @@ class FlowRunner:
         _need = max(1, len(self.squad_uids))
         _spawned_uids = spawned_uids_from_lines
 
+        # Count DISTINCT marker uids (each marker = one client's real
+        # own-state). Marker uid is the in-game id while squad_uids holds
+        # login uids — the2026-12-14 live run proved an id-intersection
+        # gate false-fails (0/4 while all4 spawned), so the gate is
+        # count-based; the window covers live BR fill waits (~11 min NA).
         r = await self._stage_wait(
             "match_spawn",
             lambda nl, st: (
                 any(s == "IN_MATCH" for s in st.values())
                 and len(_spawned_uids(nl)) >= _need),
-            180, cur)
+            600, cur)
         if r == "ban":
             return
         if r == "timeout":
             _got = _spawned_uids(self._logs_since(cur))
-            _missing = [u for u in self.squad_uids if u not in _got]
             self._set("match_spawn", "fail",
-                      f"spawned {len(_got)}/{_need} own-state; "
-                      f"missing={_missing}; statuses={self._statuses()}")
+                      f"spawned {len(_got)}/{_need} distinct own-state "
+                      f"markers; markers={sorted(_got)}; "
+                      f"statuses={self._statuses()}")
             self._last_error = f"spawn only {len(_got)}/{_need}"
             return
         if not await self._gate("match_spawn"):
             return
         _got = _spawned_uids(self._logs_since(cur))
         self._set("match_spawn", "pass",
-                  f"spawned {len(_got)}/{_need} (own-state markers)")
+                  f"spawned {len(_got)}/{_need} (distinct own-state markers)")
 
         # ---------- 9. MATCH CONTROL: live control markers for a window
         self._set("match_control", "running")

@@ -429,3 +429,21 @@ class SpawnGateTests(unittest.TestCase):
         got = test_flow.spawned_uids_from_lines(lines)
         self.assertEqual(got, {"111", "222"})     # 2/4 -> gate must FAIL
         self.assertLess(len(got), 4)
+
+
+class SpawnGateCountTests(unittest.TestCase):
+    """Live-run regression (2026-12-1419:35): markers carry IN-GAME ids
+    while squad_uids holds LOGIN uids — the gate must count DISTINCT
+    markers, never intersect id spaces (that false-failed 0/4 while all
+    four clients had actually spawned)."""
+
+    def test_four_distinct_markers_pass_even_with_foreign_ids(self):
+        lines = [f"own-state acquired slot={i} uid={9000000000 + i} -> spawned"
+                 for i in (49, 50, 51, 1)]
+        self.assertGreaterEqual(
+            len(test_flow.spawned_uids_from_lines(lines)), 4)
+
+    def test_three_of_four_fails(self):
+        lines = [f"own-state acquired slot={i} uid={9000000000 + i} -> spawned"
+                 for i in (49, 50, 51)]
+        self.assertLess(len(test_flow.spawned_uids_from_lines(lines)), 4)
