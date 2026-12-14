@@ -67,9 +67,9 @@ async def _main() -> int:
     with contextlib.redirect_stdout(buf):
         try:
             results = await asyncio.wait_for(
-                asyncio.gather(*[_one(u) for u in UIDS]), timeout=70)
+                asyncio.gather(*[_one(u) for u in UIDS]), timeout=100)
         except (asyncio.TimeoutError, TimeoutError):
-            print("[check] GATHER TIMEOUT70s", file=sys.stderr, flush=True)
+            print("[check] GATHER TIMEOUT100s", file=sys.stderr, flush=True)
             for ln in buf.getvalue().splitlines()[-60:]:
                 print(ln, file=sys.stderr, flush=True)
             await mock.stop()
@@ -102,6 +102,12 @@ async def _main() -> int:
     check(auth_re >= 2, f"expected >=2 auth retransmits, got {auth_re}")
     check(join_re >= 2, f"expected >=2 startup retransmits, got {join_re}")
 
+    #3b. squad formation input path exercised: the mock broadcasts a
+    # cmd2012 other-player snapshot once all4 are armed — every client
+    # must log formation activation (nearest-teammate slot follow).
+    form_re = out.count("formation: slot")
+    check(form_re >= 4, f"expected >=4 formation activations, got {form_re}")
+
     #4. the mock's view: losses happened AND all4 clients armed+spawned
     dropped_auth = len(mock.udp_events("udp_auth_dropped"))
     dropped_join = len(mock.udp_events("udp_join_dropped"))
@@ -121,7 +127,8 @@ async def _main() -> int:
           f"uids={sorted(spawned)}")
     print(f"retransmits: auth={auth_re} startup={join_re} | mock: "
           f"auth_dropped={dropped_auth} join_dropped={dropped_join} "
-          f"armed={len(own_states)} moving={len(moved)}/4")
+          f"armed={len(own_states)} moving={len(moved)}/4 | "
+          f"formation activations={form_re}")
     if failures:
         print("FAILURES:")
         for f in failures:

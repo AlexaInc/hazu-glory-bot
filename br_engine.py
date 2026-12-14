@@ -3879,6 +3879,7 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
                  if _squad_set else 0.0)
     _leader_off = (0.0, 0.0)
     _leader_off_until = 0.0
+    _form_logged = [False]
     while not stop_event.is_set():
         now = time.time()
         dt_ms = max(10.0, (now - last_send) * 1000.0)
@@ -3925,6 +3926,12 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
                     _form_aim = (_lead[0] + _leader_off[0], pos[1],
                                  _lead[2] + _leader_off[1])
             if _form_aim is not None:
+                if not _form_logged[0]:
+                    _form_logged[0] = True
+                    _fd = int(math.hypot(_form_aim[0] - pos[0],
+                                         _form_aim[2] - pos[2]))
+                    print_info(f'[MOVE]{label} formation: slot {_slot_index} '
+                               f'following teammate dist={_fd}m')
                 target = _form_aim
                 target_set_at = now
             elif target is None or now - target_set_at > 8.0:

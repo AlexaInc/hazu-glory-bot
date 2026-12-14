@@ -79,6 +79,9 @@ class MockGarena:
         self._join101_sent: set = set()
         self._own_state_sent: set = set()
         self._addr_uid: Dict[str, int] = {}
+        self._addr_map: Dict[str, tuple] = {}
+        self._addr_sid: Dict[str, int] = {}   # compact room-local sid (1..64)
+        self._others_sent = False
 
         self._tcp_server: Optional[asyncio.AbstractServer] = None
         self._udp_transport = None
@@ -312,10 +315,11 @@ class MockGarena:
         if saddr not in self._joined_addrs:
             return
         uid = self._addr_uid.get(saddr, 900000000 + (addr[1] % 10000000))
+        _sid = self._addr_sid.get(saddr, 1)
         if saddr not in self._join101_sent:
             self._join101_sent.add(saddr)
             name = b'BOT'
-            full = uid & 0xFFFFFFFF
+            full = (int(uid) & 0xFFFFFF00) | (_sid & 0xFF)
             body = (self._vi(uid) + self._vi(0) + self._vi(full)
                     + self._vi(len(name) << 1) + name)
             try:
@@ -326,6 +330,9 @@ class MockGarena:
                 self.log('udp_send_101_failed', err=str(e))
         if saddr in self._authed_addrs and saddr not in self._own_state_sent:
             self._own_state_sent.add(saddr)
+            if len(self._own_state_sent) >= 4 and not self._others_sent:
+                self._others_sent = True
+                self._broadcast_other_states(key, nr)
             idx = len([a for a in self._own_state_sent]) % 8
             pos = [128749 + idx * 60, 15456, 590657 + idx * 60]
             try:
@@ -337,6 +344,53 @@ class MockGarena:
             except Exception as e:
                 self.log('udp_send_2001_failed', err=str(e))
 
+    def _broadcast_other_states(self, key: bytes, nr):
+        """cmd2012 snapshot of the OTHER players to every armed client so
+        the engine's squad-formation input path is exercised offline."""
+        try:
+            for saddr, addr in list(self._addr_map.items()):
+                if saddr not in self._own_state_sent:
+                    continue
+                my_uid = self._addr_uid.get(saddr)
+                body = bytearray(b"\x00\x00")
+                n = 0
+                for other_saddr, other_uid in self._addr_uid.items():
+                    if other_uid == my_uid or other_saddr not in self._own_state_sent:
+                        continue
+                    sid = self._addr_sid.get(other_saddr, 0)
+                    if not (1 <= sid <= 64):
+                        continue
+                    # every client must know the OTHER players' identities
+                    # (cmd101) — the roster feeds formation's sid->uid map
+                    try:
+                        oname = b'BOT'
+                        ofull = (int(other_uid) & 0xFFFFFF00) | (sid & 0xFF)
+                        obody = (self._vi(other_uid) + self._vi(0)
+                                 + self._vi(ofull)
+                                 + self._vi(len(oname) << 1) + oname)
+                        opkt = E._sync_build_packet(101, nr, 0, 101, None, 1,
+                                                    obody, key)
+                        self._udp_transport.sendto(opkt, addr)
+                    except Exception:
+                        pass
+                    x = 128749 + (n * 120)
+                    z = 590657 + (n * 120)
+                    body.append(sid)
+                    for v in (x, 15456, z, 0, 0, 0):
+                        body += E._sync_zigzag_encode(int(v))
+                    body += bytes(5)
+                    body += E._sync_uleb_encode(0)
+                    body.append(0)
+                    n += 1
+                if n:
+                    # msg_key is a single byte; cmd stays2012 in the header
+                    pkt = E._sync_build_packet(2012 & 0xFF, nr, 0, 2012,
+                                               None, 1, bytes(body), key)
+                    self._udp_transport.sendto(pkt, addr)
+                    self.log("udp_send_other_states", addr=saddr, players=n)
+        except Exception as e:
+            self.log("udp_send_2012_failed", err=str(e))
+
     async def _handle_udp(self, data: bytes, addr, loop, proto):
         # cmd0x65 match auth is plaintext (not a framed packet)
         if data and data[0] == 0x65:
@@ -344,6 +398,9 @@ class MockGarena:
             uid = int.from_bytes(data[2:10], 'big') if len(data) >= 11 else None
             if uid:
                 self._addr_uid[saddr] = uid
+                self._addr_map[saddr] = addr
+                if saddr not in self._addr_sid:
+                    self._addr_sid[saddr] = min(64, len(self._addr_sid) + 1)
             n = self._auth_seen.get(saddr, 0) + 1
             self._auth_seen[saddr] = n
             if n == 1 and self.auth_loss_quota > 0:
