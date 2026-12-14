@@ -4209,9 +4209,22 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                             move_state.bootstrap = False
                             print_success(f'[MATCH #{match_index}] own-state acquired '
                                           f'slot={move_state.slot} uid={bot_uid} -> spawned')
-                    if squad_close_allowed(cs_mode,
-                                           squad_wipe_complete(_squad_uid_set, _squad_dead,
-                                                               _spawned_ref, time.time(), t0),
+                    _so = squad_wipe_complete(_squad_uid_set, _squad_dead,
+                                              _spawned_ref, time.time(), t0)
+                    if _so and not _out_logged[0]:
+                        # Transition print: proves a wipe was observed while
+                        # the CS quiet-gate decides (never closes before the
+                        # series actually goes quiet — one lost round only).
+                        _out_logged[0] = True
+                        print_info(f'[MATCH #{match_index}] squad all out '
+                                   f'({len(_squad_dead)}/{len(_squad_uid_set)} down)'
+                                   + (f' — CS series quiet-gate watching '
+                                      f'({int(time.time() - _round_ev[0])}s since last '
+                                      f'round event / {int(CS_SERIES_QUIET_S)}s threshold)'
+                                      if cs_mode else ''))
+                    if not _so:
+                        _out_logged[0] = False
+                    if squad_close_allowed(cs_mode, _so,
                                            _round_ev[0], time.time()):
                         _close_squad_wiped()
                         return
@@ -4302,6 +4315,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
         _round_ev = [t0]      # last CS round/phase/result/revive/death event
         _cs_round = [-1]      # last seen CS round_no (clears dead on change)
         _spawn_marked = [False]  # one honest own-state marker per client
+        _out_logged = [False]    # one print per squad-watched wipe episode
         if team_state is not None:
             try:
                 _spawned_ref = team_state.setdefault('match_spawned', set())
@@ -4361,9 +4375,17 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                             _round_ev[0] = time.time()
                             # new round -> squad respawns (reducer clears
                             # stale deaths; same round -> no change)
+                            _prev_round = _cs_round[0]
                             _cs_round[0] = cs_apply_round_event(
                                 _squad_dead, 'phase', round_no=_ph[1],
                                 cur_round=_cs_round[0])
+                            if _ph[1] is not None and _cs_round[0] != _prev_round:
+                                # CS Ranked is first-to-4 (min4 / max7 rounds);
+                                # one honest line per transition so a live run
+                                # can prove the FULL series ran.
+                                print_info(f'[CS-ROUND] #{match_index} round '
+                                           f'{_prev_round} -> {_cs_round[0]} '
+                                           f'(phase {_ph[0]})')
                     else:
                         cs_sm.on_frame(cmd, frame.get('content') or b'', time.time())
                         if cmd == 393:  # RUDP_NOTIFYREVIVE
@@ -4377,6 +4399,10 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                                         cur_round=_cs_round[0])
                         elif cmd in _CS_ROUND_RESULT_CMDS:
                             _round_ev[0] = time.time()
+                            print_info(f'[CS-ROUND] #{match_index} round result '
+                                       f'cmd={cmd} '
+                                       f'({MESSAGE_ID_TO_NAME.get(cmd, "ROUND_RESULT")}) '
+                                       f'round={_cs_round[0]}')
                 except Exception:
                     pass
             # Match end is cmd 103 (RUDP_MATCH_END) per the protocol catalog.
@@ -5839,6 +5865,19 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                 ts['searching'] = True
                                 if ts.get('search_started_at') is None:
                                     ts['search_started_at'] = now_s
+                                if _cs_flag and ts.get('team_code'):
+                                    # CS teams persist server-side across
+                                    # matches; snapshot the intact team code
+                                    # NOW — at search time team_code is the
+                                    # real team, while after MATCH FOUND the
+                                    # room consensus overwrites it with the
+                                    # match code. The post-match reuse path
+                                    # (squad_team_alive + persist_team_code)
+                                    # depends on this snapshot to re-queue
+                                    # without the invite re-form that the
+                                    # server silently drops (field evidence:
+                                    # cycles with0 accepts).
+                                    ts['persist_team_code'] = ts['team_code']
                             if not search_logged:
                                 print_info(f'[SEARCH] Searching {MATCH_MODES.get(_mode, MATCH_MODES[DEFAULT_MODE])["label"]} match ({current_search_region}, 4/4 squad, {int(MATCH_SEARCH_TIMEOUT)}s timeout)...')
                                 search_logged = True
