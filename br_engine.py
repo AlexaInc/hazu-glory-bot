@@ -6413,22 +6413,35 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                 if _cs_flag:
                                     mid, mp = (_mode_id, BR_MAP_ID)
                                     tag = 'CS_RANK'
-                                    # CS join experiment switch (root-cause
-                                    # isolation): compact = reference CS-rank
-                                    # body; br15/br2 = proven BR wire format
-                                    # with slot3 set to GameMode15 / mode2.
-                                    _csm = os.environ.get('HAZU_CS_JOIN', 'compact')
+                                    # CS join variant switch (root-cause
+                                    # isolation; HAZU_CS_JOIN overrides).
+                                    # DEFAULT 'long' = the ONLY live-proven CS
+                                    # join (Free-Fire-Glory-Bot
+                                    # CS_RANK_LIVE_EVIDENCE.md runs #13/#14/#20:
+                                    # framed reference LONG body + found-frame
+                                    # gm/mm/map -> cmd130 JOIN_MATCH_FINISHED,
+                                    # srv_ack=2, LOBBY->JOINING, own-state).
+                                    # 'compact' FAILED live twice (runs #5/#6:
+                                    # "Startup delivered; room silent; cmd16
+                                    # flood" — the exact signature seen again in
+                                    # the NA live test 2026-12-14 20:06), so it
+                                    # is no longer the default. br15/br2 remain
+                                    # for A/B (both silent in live runs #7+).
+                                    _csm = os.environ.get('HAZU_CS_JOIN', 'long')
                                     if _csm == 'compact':
                                         thunder, sharma = await build_cs_match_startup_packets(token, udp_key, match_code, effective, match_id=block_val or 0, client_version=client_version)
+                                        print_info(f'[CS-JOIN] {uid_str} variant=compact room={match_code}')
                                     elif _csm.startswith('long'):
                                         _mm = 6 if _csm == 'long6' else (cs_mm or 1)
                                         _gm = cs_gm or 15
                                         _mp = cs_map or 1
                                         _vcode = (REGION_PROFILES.get(account_region or '', REGION_PROFILES.get('DEFAULT', {})).get('client_version_code') or '2019121229')
                                         thunder, sharma = await build_cs_long_join_packets(token, udp_key, match_code, effective, block_val or 0, region=account_region or 'BD', client_version=client_version, client_version_code=_vcode, match_mode=_mm, game_mode=_gm, map_id=_mp, server_ip=str(server_ip_port or ''))
+                                        print_info(f'[CS-JOIN] {uid_str} variant={_csm} room={match_code} gm={_gm} mm={_mm} map={_mp} (frame f5.7/f5.8/f5.6: {cs_gm}/{cs_mm}/{cs_map})')
                                     else:
                                         _mid_cs = 15 if _csm == 'br15' else 2
                                         thunder, sharma = await build_match_startup_packets(token, udp_key, match_code, effective, block_val or 0, server_ip=server_ip_port, region=account_region, client_version=client_version, access_token=acc_tok, mode_id=_mid_cs, map_id=BR_MAP_ID)
+                                        print_info(f'[CS-JOIN] {uid_str} variant={_csm} room={match_code}')
                                 else:
                                     # Assignment comes from the found frame
                                     # (r5): field7 game mode, field6 map,
