@@ -21,7 +21,9 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from br_engine import squad_wipe_complete, squad_close_allowed  # noqa: E402
+from br_engine import (squad_wipe_complete, squad_close_allowed,  # noqa: E402
+                       cs_apply_round_event)
+import br_engine as E  # noqa: E402  (cs reducer tests use the module)
 
 T0 = 1_000.0
 
@@ -137,3 +139,69 @@ class SquadCloseAllowedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CSReducerTests(unittest.TestCase):
+    """CS round-aware squad-dead lifecycle (2026-12-14 task 3 reducer)."""
+
+    def _ev(self, dead, ev, **kw):
+        return E.cs_apply_round_event(dead, ev, **kw)
+
+    def test_phase_clears_on_new_round(self):
+        dead = {"a", "b", "c"}          # round 1 lost
+        cur = self._ev(dead, "phase", round_no=2, cur_round=1)
+        self.assertEqual(cur, 2)
+        self.assertEqual(dead, set())    # squad respawns — not a wipe
+
+    def test_phase_same_round_keeps_dead(self):
+        dead = {"a"}
+        cur = self._ev(dead, "phase", round_no=1, cur_round=1)
+        self.assertEqual(cur, 1)
+        self.assertEqual(dead, {"a"})    # mid-round repeat does not clear
+
+    def test_phase_without_round_no_is_noop(self):
+        dead = {"a"}
+        self.assertEqual(self._ev(dead, "phase", cur_round=1), 1)
+        self.assertEqual(dead, {"a"})
+
+    def test_revive_discards_only_that_uid(self):
+        dead = {"a", "b"}
+        self._ev(dead, "revive", uid="a", cur_round=1)
+        self.assertEqual(dead, {"b"})
+
+    def test_death_adds_uid(self):
+        dead = set()
+        self._ev(dead, "death", uid="x", cur_round=1)
+        self.assertEqual(dead, {"x"})
+
+    def test_result_and_unknown_events_noop(self):
+        dead = {"a"}
+        self.assertEqual(self._ev(dead, "result", cur_round=3), 3)
+        self.assertEqual(self._ev(dead, "mystery", cur_round=3), 3)
+        self.assertEqual(dead, {"a"})
+
+    def test_one_lost_round_never_ends_match(self):
+        """Round-1 wipe + round-2 phase -> dead cleared -> squad not out ->
+        close gate stays False (the historical bug this guards)."""
+        squad = {"1", "2", "3", "4"}
+        dead = set()
+        for u in squad:
+            self._ev(dead, "death", uid=u, cur_round=1)      # round 1 lost
+        self.assertTrue(E.squad_wipe_complete(squad, dead, set(), 0.0, 0.0))
+        cur = self._ev(dead, "phase", round_no=2, cur_round=1)  # round 2 starts
+        self.assertEqual(cur, 2)
+        self.assertFalse(E.squad_wipe_complete(squad, dead, set(), 0.0, 0.0))
+        self.assertFalse(E.squad_close_allowed("cs", False, 0.0, 100.0))
+
+    def test_final_round_wipe_passes_gate(self):
+        """Final-round wipe with quiet series still closes (CS gate kept)."""
+        squad = {"1", "2", "3", "4"}
+        dead = set()
+        for u in squad:
+            self._ev(dead, "death", uid=u, cur_round=3)
+        out = E.squad_wipe_complete(squad, dead, set(), 0.0, 0.0)
+        self.assertTrue(out)
+        self.assertTrue(E.squad_close_allowed("cs", out, 0.0, 100.0,
+                                              quiet_s=20.0))
+        self.assertFalse(E.squad_close_allowed("cs", out, 95.0, 100.0,
+                                               quiet_s=20.0))

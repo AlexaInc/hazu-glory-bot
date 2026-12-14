@@ -402,3 +402,30 @@ class BanFastFailTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class SpawnGateTests(unittest.TestCase):
+    """Honest spawn gate (2026-12-14): distinct own-state markers per uid."""
+
+    def test_marker_parses_uid(self):
+        lines = ["2026-12-14 [MATCH #1] own-state acquired slot=0 "
+                 "uid=111 -> spawned"]
+        self.assertEqual(test_flow.spawned_uids_from_lines(lines), {"111"})
+
+    def test_bootstrap_move_lines_do_not_count(self):
+        lines = ["[MOVE] #1 sent=5 bootstrap=True slot=None rtt=45ms",
+                 "[MOVE] #1 sent=6 bootstrap=False slot=3 rtt=45ms",
+                 "[LOADING_END] #1 cmd899 x2 retry (still no own-state)"]
+        self.assertEqual(test_flow.spawned_uids_from_lines(lines), set())
+
+    def test_duplicates_collapse(self):
+        lines = ["own-state acquired slot=1 uid=42 -> spawned"] * 3
+        self.assertEqual(test_flow.spawned_uids_from_lines(lines), {"42"})
+
+    def test_partial_spawn_countable(self):
+        lines = ["own-state acquired slot=1 uid=111 -> spawned",
+                 "own-state acquired slot=2 uid=222 -> spawned",
+                 "[MOVE] #1 sent=9 bootstrap=True slot=None rtt=45ms"]
+        got = test_flow.spawned_uids_from_lines(lines)
+        self.assertEqual(got, {"111", "222"})     # 2/4 -> gate must FAIL
+        self.assertLess(len(got), 4)

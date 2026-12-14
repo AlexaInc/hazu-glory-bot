@@ -723,6 +723,18 @@ AES_IV = b'6oyZDr22E3ychjM%'
 AUTH_CMD = 0x65
 AUTH_AES_KEY = bytes(16)
 AUTH_AES_IV = bytes(16)
+# Other players' state snapshots (REF: CMD_OTHER_STATES/2014) — squad
+# formation input: positions of every player in the room.
+CMD_OTHER_STATES = 2012
+CMD_OTHER_STATES_2014 = 2014
+# Squad formation (REF br_engine _BotBrain/plan leader-slot follow):
+# each member steers toward its nearest teammate + a per-slot offset.
+LEADER_SLOT_MIN = 180.0
+LEADER_SLOT_MAX = 300.0
+LEADER_SLOT_REFRESH_MIN = 6.0
+LEADER_SLOT_REFRESH_MAX = 12.0
+SLOT_ANGLE_JITTER = 0.12
+LEADER_DEADZONE = 110.0
 # C2S clock sync (REF/ZX audit): UDP_SYNC_SERVER_TIME cmd2000 every ~1.85s,
 # body=uleb(tick), tick starts 0 and +=60 per tick; msg_key 0x68.
 CMD_CLOCK_TICK = 2000
@@ -3510,6 +3522,90 @@ def _sync_zigzag_encode(n):
 async def zigzag_encode(n):
     return _sync_zigzag_encode(n)
 
+def _rd_varint_b(buf, p):
+    """Little-endian varint reader at offset p -> (value|None, next_p)."""
+    shift = 0
+    val = 0
+    while p < len(buf):
+        b = buf[p]
+        p += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, p
+        shift += 7
+        if shift > 63:
+            return None, p
+    return None, p
+
+
+def decode_players_v2(body):
+    """Port of REF skilluse.decode_players_v2 — other players' snapshot
+    from cmd2012/2014: sid byte, zigzag x/y/z + velocities, rotations,
+    physx state/pose. Returns {sid: {'pos': (x,y,z), ...}}; malformed or
+    out-of-range data stops the parse (never guesses)."""
+    players = {}
+    if body is None or len(body) < 4:
+        return players
+    p = 2
+    while p < len(body) - 1:
+        sid = body[p]
+        p += 1
+        vals = []
+        ok = True
+        for _i in range(6):  # x y z vx vy vz
+            v, p = _rd_varint_b(body, p)
+            if v is None:
+                ok = False
+                break
+            vals.append(v)
+        if not ok or p + 5 > len(body):
+            break
+        yr = body[p]
+        ay = body[p + 1]
+        axz = body[p + 2]
+        ps = body[p + 3]
+        pp = body[p + 4]
+        p += 5
+        _pl, p = _rd_varint_b(body, p)
+        if _pl is None or p >= len(body):
+            break
+        p += 1  # trailing counter byte
+        pos = (zigzag_decode(vals[0]), zigzag_decode(vals[1]), zigzag_decode(vals[2]))
+        if not (1 <= sid <= 64):
+            break
+        if any(abs(v) > 4000000 for v in pos):
+            break
+        players[sid] = {"pos": pos,
+                        "vel": (zigzag_decode(vals[3]), zigzag_decode(vals[4]),
+                                zigzag_decode(vals[5])),
+                        "yrot": yr, "aim_y": ay, "aim_xz": axz,
+                        "physx_state": ps, "physx_pose": pp}
+    return players
+
+
+def formation_leader_pos(my_pos, other_players, roster_full, squad_uids, self_uid):
+    """Nearest known teammate position (REF update_positions: leader_pos =
+    closest teammate) — None when formation data is missing. Pure; tested
+    in tests/test_squad_formation.py."""
+    squad = {str(u) for u in (squad_uids or ()) if str(u) != ''}
+    if not squad or not my_pos:
+        return None
+    best = None
+    best_d = None
+    for sid, pv in (other_players or {}).items():
+        pu = (roster_full or {}).get(sid)
+        if not pu or pu not in squad or pu == str(self_uid or ''):
+            continue
+        pp = pv.get('pos') if isinstance(pv, dict) else None
+        if not pp:
+            continue
+        d = (pp[0] - my_pos[0]) ** 2 + (pp[2] - my_pos[2]) ** 2
+        if best_d is None or d < best_d:
+            best_d = d
+            best = pp
+    return best
+
+
 def zigzag_decode(n):
     return n >> 1 ^ -(n & 1)
 
@@ -3549,6 +3645,10 @@ class MoveState:
         self.last_2001_head = None
         self.owner_uid = None
         self.bootstrap = False
+        # Squad formation inputs (2026-12-14): latest other-player snapshot
+        # (sid -> info) and the sid -> uid roster learned from cmd101.
+        self.other_players = {}
+        self.roster_full = {}
 
     def diagnostics(self):
         top = ', '.join((f'{c}x{n}' for c, n in self.cmd_counts.most_common(10))) or 'none'
@@ -3560,6 +3660,22 @@ class MoveState:
             oid = frame['orderId']
             if self.pending_ack is None or oid - self.pending_ack & 65535 < 32768:
                 self.pending_ack = oid
+        if frame['cmd'] == 101:
+            # RUDP_PLAYER_JOIN: (uid, samo_id, full entity, name) — roster
+            # for formation (sid = full & 0xFF, REF my_short convention).
+            try:
+                _ident = _join_identity(frame.get('content') or b'')
+                if _ident is not None:
+                    self.roster_full[int(_ident[1]) & 0xFF] = str(_ident[0])
+            except Exception:
+                pass
+        elif frame['cmd'] in (CMD_OTHER_STATES, CMD_OTHER_STATES_2014):
+            try:
+                _pl = decode_players_v2(frame.get('content') or b'')
+                if _pl:
+                    self.other_players = _pl
+            except Exception:
+                pass
         if frame['cmd'] == MSG_PLAYER_STATE_SYNC:
             self._on_own_state(frame['content'] or b'')
         elif frame['cmd'] == 3:
@@ -3613,7 +3729,8 @@ _CS_UDP_CMDS = frozenset(mid for mid, name in MESSAGE_ID_TO_NAME.items() if name
 # cmd 16: uncatalogued server frame seen only on the CS path after our join
 # (50 bytes) — decoded here so its payload can identify why the room stays
 # silent. Not treated as basic so [CS-FRAME] prints its head once.
-_UDP_NEEDED_CMDS = frozenset((1, 2, 3, 16, 100, 101, 103, 107, 1901, MSG_PLAYER_STATE_SYNC)) | _CS_UDP_CMDS
+_UDP_NEEDED_CMDS = frozenset((1, 2, 3, 16, 100, 101, 103, 107, 1901, MSG_PLAYER_STATE_SYNC,
+                              CMD_OTHER_STATES, CMD_OTHER_STATES_2014)) | _CS_UDP_CMDS
 _DIAG_BASIC_CMDS = frozenset((1, 2, 3, 100, 101, 103, 107, MSG_PLAYER_STATE_SYNC))
 
 def _adaptive_move_interval() -> float:
@@ -3695,7 +3812,7 @@ async def phase_tick_2000_worker(sock, ip, port, key_bytes, mask, state, stop_ev
     except asyncio.CancelledError:
         pass
 
-async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, label='', cs_sm=None):
+async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, label='', cs_sm=None, squad_uids=(), bot_uid=None):
     loop = asyncio.get_running_loop()
     sent = 0
     last_report = time.time() + 10.0
@@ -3751,6 +3868,17 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
     target = None
     target_set_at = 0.0
     last_send = time.time()
+    # Squad formation context (REF _BotBrain): stable slot angle per member,
+    # offset around the nearest known teammate, refreshed every6-12s.
+    _squad_set = {str(u) for u in (squad_uids or ()) if str(u) != ''}
+    _self_uid = str(bot_uid) if bot_uid else ''
+    _slot_index = 0
+    if _self_uid in _squad_set:
+        _slot_index = sorted(_squad_set).index(_self_uid)
+    _base_ang = ((2 * math.pi / max(1, len(_squad_set))) * _slot_index
+                 if _squad_set else 0.0)
+    _leader_off = (0.0, 0.0)
+    _leader_off_until = 0.0
     while not stop_event.is_set():
         now = time.time()
         dt_ms = max(10.0, (now - last_send) * 1000.0)
@@ -3776,7 +3904,30 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
             pose = 5 if px_state == 4 else 0
             heading += random.uniform(-0.08, 0.08)
         else:
-            if target is None or now - target_set_at > 8.0:
+            # Squad formation (2026-12-14, REF plan()): when a teammate's
+            # position is known from cmd2012/2014, aim at nearest teammate
+            # + own slot offset — the squad moves as one. Falls back to the
+            # existing random walk when no formation data exists (bootstrap,
+            # solo, decode miss) so current movement never regresses.
+            _form_aim = None
+            if _squad_set:
+                _lead = formation_leader_pos(pos, state.other_players,
+                                             state.roster_full, _squad_set,
+                                             _self_uid)
+                if _lead is not None:
+                    if now >= _leader_off_until:
+                        _ang = (_base_ang
+                                + random.uniform(-SLOT_ANGLE_JITTER, SLOT_ANGLE_JITTER))
+                        _rad = random.uniform(LEADER_SLOT_MIN, LEADER_SLOT_MAX)
+                        _leader_off = (math.cos(_ang) * _rad, math.sin(_ang) * _rad)
+                        _leader_off_until = (now + random.uniform(
+                            LEADER_SLOT_REFRESH_MIN, LEADER_SLOT_REFRESH_MAX))
+                    _form_aim = (_lead[0] + _leader_off[0], pos[1],
+                                 _lead[2] + _leader_off[1])
+            if _form_aim is not None:
+                target = _form_aim
+                target_set_at = now
+            elif target is None or now - target_set_at > 8.0:
                 ang = random.uniform(-math.pi, math.pi)
                 dist = random.uniform(400.0, AUTO_MOVE_RADIUS)
                 target = (anchor[0] + math.sin(ang) * dist, pos[1], anchor[2] + math.cos(ang) * dist)
@@ -3903,6 +4054,31 @@ def squad_wipe_complete(squad_uids, dead_uids, spawned_uids, now, t0, grace_s=60
 _CS_ROUND_RESULT_CMDS = frozenset((415, 416, 463))  # CURROUND_RESULT x2, CSSO_ROUND_RESULT
 
 
+def cs_apply_round_event(dead, ev, uid=None, round_no=None, cur_round=None):
+    """Pure CS squad-dead lifecycle (2026-12-14, testable reducer).
+
+    ev: 'phase' (cmd1901 GRI) -> a NEW round_no clears stale deaths (the
+    whole squad respawns); 'revive' -> uid leaves the dead set; 'death'
+    -> uid joins it; 'result'/'anything else' -> no change.
+    Mutates `dead` in place (closures hold the set by reference) and
+    returns the updated cur_round. Offline-tested in
+    tests/test_squad_wipe.py: losing one round must never end the match;
+    a final-round wipe with a quiet series must.
+    """
+    if ev == 'phase':
+        if round_no is not None and round_no != cur_round:
+            dead.clear()
+            return round_no
+        return cur_round
+    if ev == 'revive' and uid:
+        dead.discard(str(uid))
+        return cur_round
+    if ev == 'death' and uid:
+        dead.add(str(uid))
+        return cur_round
+    return cur_round
+
+
 def squad_close_allowed(cs_mode, squad_out, last_round_event, now,
                         quiet_s=CS_SERIES_QUIET_S):
     """Gate the squad-wipe close per mode (CS support, 2026-12-14).
@@ -4017,6 +4193,15 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                 try:
                     if move_state.server_pos is not None and bot_uid:
                         _spawned_ref.add(str(bot_uid))
+                        if not _spawn_marked[0]:
+                            # Honest spawn evidence: the server's own-state
+                            # (cmd2001) arrived for THIS client. Flow gates
+                            # count these per uid — bootstrap movement alone
+                            # must never look like a4/4 spawn.
+                            _spawn_marked[0] = True
+                            move_state.bootstrap = False
+                            print_success(f'[MATCH #{match_index}] own-state acquired '
+                                          f'slot={move_state.slot} uid={bot_uid} -> spawned')
                     if squad_close_allowed(cs_mode,
                                            squad_wipe_complete(_squad_uid_set, _squad_dead,
                                                                _spawned_ref, time.time(), t0),
@@ -4026,6 +4211,35 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                 except Exception:
                     pass
                 await asyncio.sleep(2.0)
+
+        async def _join_retransmit_loop():
+            """ROOT-CAUSE FIX (2026-12-14, stuck-join2/4): startup join
+            (447/448) was single-shot UDP — one lost datagram and the room
+            never initializes the player (historical diag: cmds[1x13,2x3]
+            only — no join response ever). Identical bytes => identical
+            oids => server-side RUDP dedup makes resends idempotent. Stop
+            as soon as own-state proves the join landed."""
+            for _k in range(1, 9):
+                await asyncio.sleep(4.0)
+                if ping_stop.is_set() or local_closed:
+                    return
+                if move_state.server_pos is not None:
+                    return
+                try:
+                    async with send_lock:
+                        if move_state.server_pos is not None:
+                            return
+                        for _tpart in thunder_list:
+                            transport.sendto(_tpart, (rip, port))
+                            await asyncio.sleep(0.1)
+                        _ackj = _sync_build_packet(104, nr_mask_s, 0, 2, None, 1, b'\x01\x00', udp_key_bytes)
+                        transport.sendto(_ackj, (rip, port))
+                        await asyncio.sleep(0.2)
+                        transport.sendto(sharma_bytes, (rip, port))
+                    print_info(f'[MATCH #{match_index}] startup retransmit {_k}/8 '
+                               f'(no own-state yet)')
+                except Exception:
+                    return
 
         async def _c2s_clock_tick_loop():
             """C2S UDP_SYNC_SERVER_TIME (cmd2000) — REF/ZX: the phone sends
@@ -4080,6 +4294,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
         _spawned_ref = set()
         _round_ev = [t0]      # last CS round/phase/result/revive/death event
         _cs_round = [-1]      # last seen CS round_no (clears dead on change)
+        _spawn_marked = [False]  # one honest own-state marker per client
         if team_state is not None:
             try:
                 _spawned_ref = team_state.setdefault('match_spawned', set())
@@ -4137,11 +4352,11 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                         if _ph is not None:
                             cs_sm.observe_phase(_ph[0], _ph[1], time.time())
                             _round_ev[0] = time.time()
-                            if _ph[1] != _cs_round[0]:
-                                # new round -> the whole squad respawns:
-                                # stale deaths must not read as a wipe.
-                                _cs_round[0] = _ph[1]
-                                _squad_dead.clear()
+                            # new round -> squad respawns (reducer clears
+                            # stale deaths; same round -> no change)
+                            _cs_round[0] = cs_apply_round_event(
+                                _squad_dead, 'phase', round_no=_ph[1],
+                                cur_round=_cs_round[0])
                     else:
                         cs_sm.on_frame(cmd, frame.get('content') or b'', time.time())
                         if cmd == 393:  # RUDP_NOTIFYREVIVE
@@ -4150,7 +4365,9 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                             if _rv is not None:
                                 _rvu = _full_to_uid.get(int(_rv))
                                 if _rvu:
-                                    _squad_dead.discard(_rvu)
+                                    _cs_round[0] = cs_apply_round_event(
+                                        _squad_dead, 'revive', uid=_rvu,
+                                        cur_round=_cs_round[0])
                         elif cmd in _CS_ROUND_RESULT_CMDS:
                             _round_ev[0] = time.time()
                 except Exception:
@@ -4202,7 +4419,9 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                         _victim = _full_to_uid.get(int(_subj107))
                         if _victim is not None and _victim in _squad_uid_set \
                                 and _victim not in _squad_dead:
-                            _squad_dead.add(_victim)
+                            _cs_round[0] = cs_apply_round_event(
+                                _squad_dead, 'death', uid=_victim,
+                                cur_round=_cs_round[0])
                             print_info(f'[MATCH #{match_index}] squad member {_victim} down '
                                        f'({len(_squad_dead)}/{len(_squad_uid_set)})')
                             if squad_close_allowed(cs_mode,
@@ -4306,9 +4525,35 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
         # goes out BEFORE hello; it was skipped as "unobtainable" during the
         # port, and matches then joined but never received own-state/round
         # start (idle-die -> back to team).
+        # ROOT-CAUSE FIX (2026-12-14, stuck-join2/4): the auth datagram was
+        # single-shot UDP — one lost datagram and the server never armed the
+        # session (documented failure: join completes, no own-state, no
+        # spawn) while hello already had a retry for exactly this class of
+        # loss. Resend the SAME bytes (timestamp/oids fixed) until armed.
+        async def _auth_retry_loop(auth_bytes):
+            for _k in range(1, 11):
+                await asyncio.sleep(0.8)
+                if ping_stop.is_set() or local_closed:
+                    return
+                if move_state.server_pos is not None:
+                    return  # session armed (own-state arrived)
+                try:
+                    transport.sendto(auth_bytes, (rip, port))
+                    print_info(f'[MATCH #{match_index}] auth retransmit {_k}/10 '
+                               f'(no own-state yet)')
+                except Exception:
+                    return
+
+        _auth_bytes = None
         if auth_token:
             try:
-                transport.sendto(build_match_auth_datagram(auth_token, account_id, player_region), (rip, port))
+                _auth_bytes = build_match_auth_datagram(auth_token, account_id, player_region)
+                transport.sendto(_auth_bytes, (rip, port))
+            except Exception:
+                _auth_bytes = None
+        if _auth_bytes is not None:
+            try:
+                asyncio.ensure_future(_auth_retry_loop(_auth_bytes))
             except Exception:
                 pass
         await asyncio.sleep(bypass_hello_delay())
@@ -4349,7 +4594,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                 return
             anti_started = True
             tick_task = asyncio.create_task(phase_tick_2000_worker(transport, rip, port, udp_key_bytes, match_code, move_state, move_stop))
-            move_task = asyncio.create_task(auto_move_loop(transport, rip, port, udp_key_bytes, match_code, move_state, move_stop, label=f' #{match_index}', cs_sm=cs_sm))
+            move_task = asyncio.create_task(auto_move_loop(transport, rip, port, udp_key_bytes, match_code, move_state, move_stop, label=f' #{match_index}', cs_sm=cs_sm, squad_uids=squad_uids, bot_uid=bot_uid))
             if ENABLE_LEGACY_ANTI_AFK_FIRE:
                 anti_task = asyncio.create_task(anti_afk_worker(transport, rip, port, udp_key_bytes, match_code, account_id, anti_stop, match_index))
                 if DEBUG_TEAM_PACKETS:
@@ -4430,6 +4675,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                     print_success(f'[MATCH #{match_index}] Startup delivered')
                     _send_loading_end('startup')
                     _to_cancel.append(asyncio.create_task(_loading_end_retry_loop()))
+                    _to_cancel.append(asyncio.create_task(_join_retransmit_loop()))
                     _to_cancel.append(asyncio.create_task(_squad_status_loop()))
                     # GS handshake step 2/2: loading complete -> ready to start
                     # the round (Proto_GS_START_GAME_READY=18).

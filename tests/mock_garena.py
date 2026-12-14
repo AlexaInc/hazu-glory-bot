@@ -63,6 +63,23 @@ class MockGarena:
         self.end_match_after = 6.0       # seconds after UDP startup before MATCH_END
         self.send_goal = None            # optional override
 
+        # Armed-session model + loss injection (2026-12-14 stuck-join2/4):
+        # the real server only sends own-state (2001) to clients that sent
+        # the cmd0x65 session auth AND completed the 447/448 join — join
+        # alone yields player-join (101) frames but never a spawn (the
+        # documented 'never armed' failure). The *_loss_quota knobs drop
+        # the FIRST such datagram of the first N distinct clients so the
+        # offline harness can reproduce the partial-spawn failure.
+        self.auth_loss_quota = 0
+        self.join_loss_quota = 0
+        self._auth_seen: Dict[str, int] = {}
+        self._join_seen: Dict[str, set] = {}
+        self._authed_addrs: set = set()
+        self._joined_addrs: set = set()
+        self._join101_sent: set = set()
+        self._own_state_sent: set = set()
+        self._addr_uid: Dict[str, int] = {}
+
         self._tcp_server: Optional[asyncio.AbstractServer] = None
         self._udp_transport = None
         self._connected: Dict[int, asyncio.StreamWriter] = {}
@@ -255,7 +272,92 @@ class MockGarena:
                 self.log('roster_push_failed', uid=uid, err=str(e))
 
     # ------------------------------------------------------------------- UDP
+    def _vi(self, n: int) -> bytes:
+        out = bytearray()
+        while True:
+            b = n & 0x7F
+            n >>= 7
+            if n:
+                out.append(b | 0x80)
+            else:
+                out.append(b)
+                return bytes(out)
+
+    @staticmethod
+    def _own_state_content(slot: int, pos) -> bytes:
+        """Server-style cmd2001 body the client's _on_own_state expects:
+        varints [0, 2, slot, zz(x), zz(y), zz(z), stick(3), move(2),
+        vel(3), physx_state, physx_pose] -> v[0]=0, v[1]=2, v[2]=slot,
+        v[3..5]=pos, v[12]=vel_y, v[14]=physx_state (len(v) >= 16)."""
+        b = bytearray()
+        b += E._sync_uleb_encode(0)
+        b += E._sync_uleb_encode(2)
+        b += E._sync_uleb_encode(int(slot) & 0xFF)
+        for v in pos:
+            b += E._sync_zigzag_encode(int(round(v)))
+        for _ in range(3):                      # stick xyz
+            b += E._sync_zigzag_encode(0)
+        for _ in range(2):                      # move input
+            b += E._sync_zigzag_encode(0)
+        for _ in range(3):                      # vel xyz (v12 = vel_y)
+            b += E._sync_zigzag_encode(0)
+        b += E._sync_uleb_encode(0)             # v14 physx_state
+        b += E._sync_uleb_encode(0)             # v15 physx_pose
+        return bytes(b)
+
+    async def _server_push_join_and_state(self, saddr: str, addr, key: bytes, nr):
+        """Model the real server: join processed -> cmd101 identity to all;
+        session armed (auth) + joined -> cmd2001 own-state so the client
+        spawns. Idempotent per client."""
+        if saddr not in self._joined_addrs:
+            return
+        uid = self._addr_uid.get(saddr, 900000000 + (addr[1] % 10000000))
+        if saddr not in self._join101_sent:
+            self._join101_sent.add(saddr)
+            name = b'BOT'
+            full = uid & 0xFFFFFFFF
+            body = (self._vi(uid) + self._vi(0) + self._vi(full)
+                    + self._vi(len(name) << 1) + name)
+            try:
+                pkt = E._sync_build_packet(101, nr, 0, 101, None, 1, body, key)
+                self._udp_transport.sendto(pkt, addr)
+                self.log('udp_send_player_join', addr=saddr, uid=uid)
+            except Exception as e:
+                self.log('udp_send_101_failed', err=str(e))
+        if saddr in self._authed_addrs and saddr not in self._own_state_sent:
+            self._own_state_sent.add(saddr)
+            idx = len([a for a in self._own_state_sent]) % 8
+            pos = [128749 + idx * 60, 15456, 590657 + idx * 60]
+            try:
+                pkt = E._sync_build_packet(
+                    E.AUTO_MOVE_MSG_KEYS[0], nr, 0, 2000 + 1, None, 1,
+                    self._own_state_content(idx, pos), key)
+                self._udp_transport.sendto(pkt, addr)
+                self.log('udp_send_own_state', addr=saddr, uid=uid, slot=idx)
+            except Exception as e:
+                self.log('udp_send_2001_failed', err=str(e))
+
     async def _handle_udp(self, data: bytes, addr, loop, proto):
+        # cmd0x65 match auth is plaintext (not a framed packet)
+        if data and data[0] == 0x65:
+            saddr = str(addr)
+            uid = int.from_bytes(data[2:10], 'big') if len(data) >= 11 else None
+            if uid:
+                self._addr_uid[saddr] = uid
+            n = self._auth_seen.get(saddr, 0) + 1
+            self._auth_seen[saddr] = n
+            if n == 1 and self.auth_loss_quota > 0:
+                self.auth_loss_quota -= 1
+                self.log('udp_auth_dropped', addr=saddr, uid=uid)
+                return
+            first = saddr not in self._authed_addrs
+            self._authed_addrs.add(saddr)
+            if first:
+                self.log('udp_auth', addr=saddr, uid=uid)
+                _, nr = E._sync_layouts_from_mask(self.match_code)
+                await self._server_push_join_and_state(
+                    saddr, addr, bytes.fromhex(self.udp_key), nr)
+            return
         key = bytes.fromhex(self.udp_key)
         frame = E._sync_decode_packet(data, key, self.match_code, needed_cmds=None)
         if not frame:
@@ -287,7 +389,20 @@ class MockGarena:
             return
 
         if cmd in (447, 448):
-            self.log('udp_startup', cmd=cmd, addr=str(addr))
+            saddr = str(addr)
+            parts = self._join_seen.setdefault(saddr, set())
+            if cmd == 447 and not parts and self.join_loss_quota > 0:
+                # first join datagram of this client is lost: the server
+                # never sees the join until the engine retransmits it
+                self.join_loss_quota -= 1
+                self.log('udp_join_dropped', addr=saddr, cmd=cmd)
+                return
+            parts.add(cmd)
+            self.log('udp_startup', cmd=cmd, addr=saddr,
+                     attempt=len(parts))
+            if {447, 448} <= parts:
+                self._joined_addrs.add(saddr)
+                await self._server_push_join_and_state(saddr, addr, key, nr)
             return
 
         self.log('udp_other', cmd=cmd, addr=str(addr))
@@ -296,7 +411,7 @@ class MockGarena:
         await asyncio.sleep(self.end_match_after)
         try:
             end = E._sync_build_packet(103, nr, 0, 103, None, 1, b'\x01\x02\x03\x04\x00\x00\x00\x00', key)
-            proto._transport.sendto(end, addr)
+            self._udp_transport.sendto(end, addr)
             self.log('match_end_sent', addr=str(addr), code=self.match_code)
         except Exception as e:
             self.log('match_end_failed', err=str(e))

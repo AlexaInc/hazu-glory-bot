@@ -15,9 +15,9 @@ correctly at first MajorLogin — never re-regioned mid-session).
 
 | check | command | result |
 |---|---|---|
-| unit tests | `python3 -m unittest discover -s tests` | **76/76 OK** (incl. real-log replay + squad-wipe gates) |
-| offline match harness (real `br_engine` vs mock Garena) | `python3 tests/harness_match_flow.py all` | **matchmaking 14 match-founds, 65 movement packets, per-bot rooms** |
-| script checks (SG integration, login payload, squad, CS, NLE, …) | `for f in tests/test_*.py tests/check_*.py; do python3 $f; done` | **29/29 pass** |
+| unit tests | `python3 -m unittest discover -s tests` | **102/102 OK** (incl. real-log replay, squad-wipe/CS-round gates, squad formation, spawn-marker gate) |
+| offline match harness (real `br_engine` vs mock Garena) | `python3 tests/harness_match_flow.py all` | **14 match-founds, 14 armed spawns (own-state), per-bot rooms** |
+| script checks (SG integration, login payload, squad, CS, NLE, spawn retransmission, …) | `for f in tests/test_*.py tests/check_*.py; do python3 $f; done` | **33/33 pass** |
 | SG integration (region validation, SG packet prefixes, SG login payload, full create pipeline with stubbed network) | `python3 tests/check_sg_region.py` | **38/38** |
 | panel boots, all pages serve | see Quickstart | 200s (see below) |
 

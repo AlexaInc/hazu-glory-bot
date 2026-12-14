@@ -161,6 +161,24 @@ def is_spawn_line(line: str) -> bool:
     if m and int(m.group(1)) > 0:
         return True             # CS-DIAG: server assigned a slot
     return False
+
+
+# Honest per-client spawn evidence (2026-12-14): the engine prints one
+# line per client when the server's own-state (cmd2001) arrives for that
+# uid. The match_spawn gate counts DISTINCT uids here — bootstrap [MOVE]
+# lines alone must never look like a4/4 spawn.
+SPAWN_MARK_RE = re.compile(r"own-state acquired slot=\S+ uid=(\d+) -> spawned")
+
+
+def spawned_uids_from_lines(lines) -> set:
+    out = set()
+    for m in lines:
+        mm = SPAWN_MARK_RE.search(m)
+        if mm:
+            out.add(mm.group(1))
+    return out
+
+
 DEFAULT_GUILD_ID = "3101807266"     # guild used by prior panel operations
 
 STAGES = [
@@ -769,27 +787,38 @@ class FlowRunner:
         self._set("matchmaking", "pass",
                   "match found (gateway dispatch observed)")
 
-        # ---------- 8. MATCH SPAWN: IN_MATCH + own-state/move markers
+        # ---------- 8. MATCH SPAWN: own-state marker for EVERY squad uid
+        # (2026-12-14, stuck-join2/4): bootstrap [MOVE] lines alone could
+        # pass the gate while half the squad never spawned. The engine now
+        # prints one honest marker per client when the server's own-state
+        # (cmd2001) arrives — count distinct uids against the selected
+        # squad; fewer than all => FAIL, never a hidden partial spawn.
         self._set("match_spawn", "running")
         cur = self._log_cursor()
+        _need = max(1, len(self.squad_uids))
+        _spawned_uids = spawned_uids_from_lines
+
         r = await self._stage_wait(
             "match_spawn",
             lambda nl, st: (
                 any(s == "IN_MATCH" for s in st.values())
-                and any(is_spawn_line(m) for m in nl)),
-            120, cur)
+                and len(_spawned_uids(nl)) >= _need),
+            180, cur)
         if r == "ban":
             return
         if r == "timeout":
+            _got = _spawned_uids(self._logs_since(cur))
+            _missing = [u for u in self.squad_uids if u not in _got]
             self._set("match_spawn", "fail",
-                      f"spawn/state not observed; "
-                      f"statuses={self._statuses()}")
-            self._last_error = "spawn not observed"
+                      f"spawned {len(_got)}/{_need} own-state; "
+                      f"missing={_missing}; statuses={self._statuses()}")
+            self._last_error = f"spawn only {len(_got)}/{_need}"
             return
         if not await self._gate("match_spawn"):
             return
+        _got = _spawned_uids(self._logs_since(cur))
         self._set("match_spawn", "pass",
-                  "IN_MATCH + state/move markers observed")
+                  f"spawned {len(_got)}/{_need} (own-state markers)")
 
         # ---------- 9. MATCH CONTROL: live control markers for a window
         self._set("match_control", "running")
