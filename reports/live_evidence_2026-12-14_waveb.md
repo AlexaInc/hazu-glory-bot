@@ -67,3 +67,42 @@ in this window (next run must NOT restart mid-match).
 [15:37:12] match_control: pass — movement/skill markers during live match
 [15:37:21] match_end_loop: running — awaiting natural completion (≤1200s)
 ```
+
+## BR full pass (the headline)
+
+```
+[15:37:21-15:42:15] match_end_loop: pass - 1/1 full passes
+```
+Engine logs (admin API) at 15:42:11 — natural end + glory for all four:
+```
+[MATCH #1] Finished naturally (UDP idle)      x4
+GLORY +1 => TOTAL: 5 / 6 / 7 / 8             (4 workers)
+[MATCH #1] Complete | UID: 19431000770 | Active: 0 live
+[MATCH #1] Complete | UID: 19431051351 | Active: 0 live
+[MATCH #1] Complete | UID: 19431009301 | Active: 0 live
+[MATCH #1] Complete | UID: 19431018964 | Active: 0 live
+```
+Honest notes: "Finished naturally" = engine idle-detected room close; glory is
+the local counter (server-side reward unverified — standing caveat); match ran
+15:36:57→15:42:11 (~5m14s).
+
+## CS_RANKED run (15:49–15:54Z)
+
+```
+[15:49:19] preflight_ban_check: pass - 4 FREE
+[15:49:32] launch_login: pass - all4 online
+[-]        join_guild: skipped (no valid NA clan id)
+[15:49:32] team_up: pass - SEARCHING x4
+[15:49:48] equip_homer: PASS - 4 OK markers ([EQUIP] ... Homer equip OK (member) x4)
+[15:49:51] matchmaking: fail - no [MATCH FOUND] within 300s; statuses=SEARCHING x4
+```
+Engine queue line: `[SEARCH] Searching CS Ranked match (NA, 4/4 squad, 180s timeout)`
+at 15:49:46 and 15:52:53 — mode routing correct; **NA CS queue empty at this
+hour** (environmental, not a bot defect — squad searched the full window).
+
+## Post-run checks (15:56Z)
+
+- Squad checker: **4/4 FREE** after BR match + CS queueing (~57 min old).
+- Day tally: 6 NA accounts created (3+3), 1 sweep-banned at ~4 min
+  (`8568124320`), 1 banned ~15 min (wave1), 2 from wave1 banned later;
+  current squad free as of 15:56Z.
