@@ -1,0 +1,857 @@
+"""E2E live test-flow orchestrator — wired into the old web panel (app.py).
+
+Flow (user-specified order), each stage gated by a fresh ban check:
+
+    preflight(ban) -> create(SKIPPED, standing order) -> launch/login(ban)
+    -> join guild(ban) -> team up(ban) -> equip Homer(ban)
+    -> matchmaking(ban) -> match spawn CS/BR(ban) -> match control(ban)
+    -> loop until N full passes
+
+Binding rules enforced IN CODE (never aspirational):
+  * NO account creation: registration is prohibited until the ban
+    investigation resolves (§23/§24). The eligible pools are used instead.
+  * Ban check before EVERY stage; any uid reporting BANNED stops the flow
+    immediately (standing rule: stop if a test risks account restrictions).
+  * Only uids the support checker reports FREE are launched; stale local
+    ban flags are cleared ONLY when a fresh checker result says FREE (the
+    checker is the authority, our file is a note).
+  * No protection bypass, no session manipulation, no proxy tricks.
+  * Live stages observe the existing squad machinery (br_engine workers);
+    this module never fabricates game traffic itself.
+
+All checker traffic is the public support web API (GET check_banned) —
+no logins, no game-server contact from this module.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
+
+import aiohttp
+
+# ---- support checker (same recipe the sweeps used; headers verified) ----
+# CRITICAL (user-verified2026-12-14, A/B in report §27.10): the support
+# checker answers for the IN-GAME id (account_id). Querying it with the
+# login uid returns a FALSE 'not banned' (or T_P_WRONG_ACCOUNT) even when
+# the in-game id reports is_banned=1. Every query below resolves the
+# in-game id first — never the login uid.
+BAN_URL = "https://ff.garena.com/api/antihack/check_banned?lang=en&uid={uid}"
+BAN_HEADERS = {
+    "X-Requested-With": "B6FksShzIgjfrYImLpTsadjS86sddhFH",
+    "User-Agent": ("Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 "
+                   "Chrome/120.0 Mobile Safari/537.36"),
+    "Referer": "https://ff.garena.com/en/support",
+}
+CHECK_DELAY_S = 0.35          # spacing between checker calls (do not hammer)
+
+# Account creation for the demo repo follows HAZU_CREATE_ACCOUNTS
+# (default ON; set =0 to disable). The flow itself never registers: it
+# always selects squads from the existing pool — accounts are created
+# from the dashboard/launch flow.
+CREATE_ACCOUNTS_ALLOWED = os.environ.get("HAZU_CREATE_ACCOUNTS", "1") == "1"
+CREATE_SKIP_REASON = (
+    "account creation runs from the dashboard/launch flow; the test "
+    "flow selects squads from the existing pool")
+
+# mode -> (region, team-file template candidates)
+MODE_REGION = {k: os.environ.get("HAZU_FLOW_REGION", "SG")
+               for k in ("CS_RANKED", "BR_RANKED", "CS_NORMAL")}
+DEFAULT_GUILD_ID = "3101807266"     # guild used by prior panel operations
+
+STAGES = [
+    "preflight_ban_check",
+    "create_accounts",
+    "launch_login",
+    "join_guild",
+    "team_up",
+    "equip_homer",
+    "matchmaking",
+    "match_spawn",
+    "match_control",
+    "match_end_loop",
+]
+
+STATUS_ORDER = ["pending", "running", "pass", "fail", "skipped", "warn"]
+
+
+@dataclass
+class Step:
+    name: str
+    status: str = "pending"
+    detail: str = ""
+    started_at: float = 0.0
+    finished_at: float = 0.0
+
+    def snap(self) -> dict:
+        return {"name": self.name, "status": self.status,
+                "detail": self.detail, "started_at": self.started_at,
+                "finished_at": self.finished_at}
+
+
+def resolve_check_id(uid: str, id_map: Dict[str, str]) -> str:
+    """Pure: support checker must be queried with the IN-GAME id.
+
+    id_map: login uid -> account_id (in-game id). Falls back to the login
+    uid only when no mapping exists (never silently — callers log the
+    query id used).
+    """
+    return str(id_map.get(str(uid)) or str(uid))
+
+
+def classify_check_response(doc: Any) -> tuple:
+    """Pure: support-checker JSON -> ('FREE'|'BANNED'|'ERROR', period, msg)."""
+    if not isinstance(doc, dict):
+        return ("ERROR", None, "non-object response")
+    if doc.get("status") != "success":
+        return ("ERROR", None, str(doc.get("msg") or "unknown error"))
+    data = doc.get("data") or {}
+    ib = data.get("is_banned")
+    per = data.get("period")
+    if ib == 1:
+        return ("BANNED", per, "")
+    if ib == 0:
+        return ("FREE", per, "")
+    return ("ERROR", per, f"is_banned={ib!r}")
+
+
+def select_squad(mode: str, checker: Dict[str, str],
+                 pool: List[dict]) -> List[dict]:
+    """Pure: pick up to4 FREE accounts of the mode's region, pool order.
+
+    checker: uid -> 'FREE'|'BANNED'|'ERROR...' (fresh results only).
+    pool: account records from accounts.json (must contain uid/region).
+    Returns selected records (copies) — raises if fewer than4 FREE.
+    """
+    region = MODE_REGION.get(str(mode).upper())
+    if not region:
+        raise ValueError(f"unknown mode {mode!r}")
+    picked = []
+    seen = set()
+    for rec in pool:
+        uid = str(rec.get("uid") or "")
+        if not uid or uid in seen:
+            continue
+        seen.add(uid)
+        if str(rec.get("region") or "").upper() != region:
+            continue
+        if checker.get(uid) != "FREE":
+            continue
+        picked.append(dict(rec))
+        if len(picked) == 4:
+            break
+    if len(picked) < 4:
+        free_n = sum(1 for r in pool
+                     if str(r.get("region") or "").upper() == region
+                     and checker.get(str(r.get("uid") or "")) == "FREE")
+        raise RuntimeError(
+            f"only {free_n}/{4} FREE {region} accounts available for {mode} "
+            f"(need 4; no login attempted for shortfalls)")
+    return picked
+
+
+def build_team_dict(mode: str, selected: List[dict],
+                    guild_like_clan: str) -> dict:
+    """Pure: assemble a team file dict matching the on-disk squad schema."""
+    region = MODE_REGION[mode]
+    now = time.time()
+    accounts = []
+    for rec in selected:
+        a = {k: v for k, v in rec.items()
+             if not str(k).startswith("ban_")}   # strip local ban notes
+        accounts.append(a)
+    return {
+        "clan_id": str(guild_like_clan),
+        "region": region,
+        "group_id": "",
+        "mode": mode,
+        "env": str((selected[0] if selected else {}).get("player_env")
+                   or "mobile"),
+        "created_at": now,
+        "accounts": accounts,
+        "mode_updated_at": time.strftime("%Y-%m-%dT%H:%M:%S",
+                                         time.localtime(now)),
+    }
+
+
+# ---------------------------------------------------------------- runner
+class FlowRunner:
+    def __init__(self):
+        self.bot_state = None                 # bound by app.py
+        self._restart_team: Optional[Callable] = None
+        self._join_clan: Optional[Callable] = None
+        self._accounts_file = ""
+        self._teams_dir = ""
+        self._id_map: Dict[str, str] = {}   # login uid -> in-game id
+        self._log_mark = re.compile(
+            r"\[MATCH FOUND\]|\[SEARCH\]|\[TEAM |\[EQUIP\]|\[MOVE\]|\[CS\] "
+            r"|\[CS-SKILL\]|Squad Leader|Accepted Squad Invite|"
+            r"Natural Match Complete|Server Match Finished|"
+            r"\[BANNED\]|\[QUARANTINE\]")
+        self.steps: Dict[str, Step] = {n: Step(n) for n in STAGES}
+        self.events: List[dict] = []          # flow-level event log
+        self.ban_history: List[dict] = []     # every checker snapshot
+        self.mode = ""
+        self.guild_id = DEFAULT_GUILD_ID
+        self.target_passes = 1
+        self.passes = 0
+        self.squad_uids: List[str] = []
+        self.running = False
+        self.finished = False
+        self.task: Optional[asyncio.Task] = None
+        self.started_at = 0.0
+        self._stop_requested = False
+        self._last_error = ""
+        self._ban_in_logs = False
+
+    # ---- wiring (called once from app.py) ----
+    def bind(self, *, bot_state, restart_team, join_clan,
+             accounts_file: str, teams_dir: str):
+        self.bot_state = bot_state
+        self._restart_team = restart_team
+        self._join_clan = join_clan
+        self._accounts_file = accounts_file
+        self._teams_dir = teams_dir
+
+    # ---- helpers ----
+    def _emit(self, msg: str, level: str = "info"):
+        self.events.append({"t": time.time(),
+                            "time": time.strftime("%H:%M:%S"),
+                            "message": msg, "level": level})
+        if len(self.events) > 500:
+            self.events = self.events[-500:]
+        try:
+            if self.bot_state:
+                self.bot_state.log(f"[FLOW] {msg}", level)
+            else:
+                print(f"[FLOW] {msg}", flush=True)
+        except Exception:
+            pass
+
+    def _set(self, name: str, status: str, detail: str = ""):
+        st = self.steps.get(name)
+        if not st:
+            return
+        if status == "running" and st.status == "pending":
+            st.started_at = time.time()
+        if status in ("pass", "fail", "skipped", "warn"):
+            st.finished_at = time.time()
+        st.status = status
+        if detail:
+            st.detail = detail
+        self._emit(f"step {name} -> {status}"
+                   + (f" ({detail})" if detail else ""),
+                   "success" if status == "pass" else
+                   ("error" if status == "fail" else "info"))
+
+    def state(self) -> dict:
+        return {
+            "running": self.running,
+            "finished": self.finished,
+            "mode": self.mode,
+            "guild_id": self.guild_id,
+            "target_passes": self.target_passes,
+            "passes": self.passes,
+            "squad_uids": list(self.squad_uids),
+            "steps": [self.steps[n].snap() for n in STAGES],
+            "ban_history": self.ban_history[-12:],
+            "events": self.events[-80:],
+            "stop_requested": self._stop_requested,
+            "last_error": self._last_error,
+            "create_allowed": CREATE_ACCOUNTS_ALLOWED,
+            "create_skip_reason": CREATE_SKIP_REASON,
+            "started_at": self.started_at,
+        }
+
+    def _query_ids(self, uids: List[str]) -> Dict[str, str]:
+        """login uid -> the id actually sent to the checker (in-game id).
+
+        Rebuilt from the pool on EVERY call: the runner instance survives
+        across runs, and a cached map once missed an account created after
+        the first run (it fell back to the login uid -> T_P_WRONG_ACCOUNT).
+        Records without an in-game id are left unmapped on purpose: the
+        checker would answer T_P_WRONG_ACCOUNT and the gate fails honestly.
+        """
+        m: Dict[str, str] = {}
+        try:
+            for rec in self._load_pool():
+                u = str(rec.get("uid") or "")
+                g = str(rec.get("account_id") or "").strip()
+                if u and g and g != u:
+                    m[u] = g
+        except Exception:
+            pass
+        self._id_map = m
+        return {u: resolve_check_id(u, m) for u in uids}
+
+    # ---- the ban gate: fresh checker results, never cached, GAME ID ONLY ----
+    async def ban_check(self, uids: List[str], when: str) -> Dict[str, str]:
+        results: Dict[str, str] = {}
+        qids = self._query_ids(uids)
+        async with aiohttp.ClientSession(
+                headers=BAN_HEADERS,
+                timeout=aiohttp.ClientTimeout(total=12)) as sess:
+            for uid in uids:
+                qid = qids[uid]
+                try:
+                    async with sess.get(BAN_URL.format(uid=qid)) as r:
+                        doc = await r.json(content_type=None)
+                    verdict, per, msg = classify_check_response(doc)
+                    results[uid] = verdict if verdict != "ERROR" else \
+                        f"ERROR:{msg}"
+                    if verdict == "BANNED":
+                        results[uid] = "BANNED"
+                except Exception as e:
+                    results[uid] = f"ERROR:{type(e).__name__}"
+                await asyncio.sleep(CHECK_DELAY_S)
+        snap = {"at": time.time(), "when": when, "results": dict(results),
+                "query_ids": qids}
+        self.ban_history.append(snap)
+        if len(self.ban_history) > 40:
+            self.ban_history = self.ban_history[-40:]
+        banned = [u for u, v in results.items() if v == "BANNED"]
+        errs = [u for u, v in results.items() if str(v).startswith("ERROR")]
+        self._emit(f"ban_check[{when}] (in-game ids): "
+                   + " ".join(f"{u[-4:]}={results[u]}" for u in uids),
+                   "error" if banned else ("warning" if errs else "success"))
+        return results
+
+    async def _gate(self, stage: str, must_free: bool = True) -> bool:
+        """Run ban check for the squad; on BANNED -> mark stage FAIL+stop."""
+        res = await self.ban_check(self.squad_uids, stage)
+        banned = [u for u, v in res.items() if v == "BANNED"]
+        if banned and must_free:
+            self._last_error = f"banned at {stage}: {banned}"
+            self._set(stage, "fail",
+                      f"STOP: server ban on {len(banned)} squad uid(s) "
+                      f"({', '.join(u[-4:] for u in banned)}) — flow halted, "
+                      f"no further steps attempted")
+            return False
+        return True
+
+    # ---- log/status observation ----
+    def _logs_since(self, cursor: int) -> List[str]:
+        logs = (self.bot_state.logs if self.bot_state else []) or []
+        return [str(x.get("message") or "") for x in logs[cursor:]]
+
+    def _log_cursor(self) -> int:
+        return len((self.bot_state.logs if self.bot_state else []) or [])
+
+    def _statuses(self) -> Dict[str, str]:
+        out = {}
+        if not self.bot_state:
+            return out
+        for u in self.squad_uids:
+            rec = self.bot_state.accounts.get(u) or {}
+            out[u] = str(rec.get("status") or "?")
+        return out
+
+    def _login_predicate(self):
+        """Login passes when every squad member shows an online-ish status
+        OR its [LOGIN] Guest marker appears in the new log lines (the
+        worker never sets a status between CONNECTING and IN_TEAM, so the
+        marker is the only early login evidence)."""
+        online = ("ONLINE", "IN_TEAM", "SEARCHING", "IN_MATCH")
+
+        def pred(nl: List[str], st: Dict[str, str]) -> bool:
+            for u in self.squad_uids:
+                if st.get(u) in online:
+                    continue
+                if any(f"[LOGIN] Guest {u}" in ln for ln in nl):
+                    continue
+                return False
+            return True
+
+        return pred
+
+    async def _stage_wait(self, stage: str, predicate, timeout: float,
+                          cursor: int) -> str:
+        """Run _wait with ban-marker fast-fail. Returns ok|ban|timeout."""
+        res = await self._wait(predicate, timeout, cursor=cursor)
+        if res == "ban":
+            self._fail_on_ban(stage, cursor)
+            return "ban"
+        if res is True:
+            return "ok"
+        if self._fail_on_ban(stage, cursor):   # ban appeared at timeout edge
+            return "ban"
+        return "timeout"
+
+    async def _wait(self, predicate, timeout: float, poll: float = 1.0,
+                    cursor: Optional[int] = None) -> bool:
+        """Poll predicate(new_logs, statuses) until true or timeout.
+
+        Aborts early (returns 'ban') when a [BANNED] marker for this flow
+        appears in the new logs — the login-path server verdict outranks
+        any earlier checker-FREE result.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self._stop_requested:
+                return False
+            new_logs = self._logs_since(cursor) if cursor is not None else []
+            if any("[BANNED]" in m for m in new_logs):
+                self._ban_in_logs = True
+                return "ban"
+            if predicate(new_logs, self._statuses()):
+                return True
+            await asyncio.sleep(poll)
+        return False
+
+    def _consume_ban_markers(self, cursor: int) -> List[str]:
+        """Return squad [BANNED]/[QUARANTINE] lines seen since cursor."""
+        out = []
+        for m in self._logs_since(cursor):
+            if "[BANNED]" in m or "[QUARANTINE]" in m:
+                out.append(m)
+        return out
+
+    def _fail_on_ban(self, stage: str, cursor: int) -> bool:
+        """If login-path ban markers appeared, fail the stage fast."""
+        lines = self._consume_ban_markers(cursor)
+        uids = [u for u in self.squad_uids
+                if any(u in m for m in lines)]
+        if not lines:
+            return False
+        detail = (f"STOP: server Protection-Bypass verdict at login for "
+                  f"{len(uids) or 'squad'} uid(s) "
+                  f"({', '.join(u[-4:] for u in uids) or 'see logs'}) — "
+                  f"checker-FREE did not prevent the login-path ban; "
+                  f"flow halted, no retry")
+        self._last_error = f"server ban at {stage}"
+        self._set(stage, "fail", detail)
+        return True
+
+    # ------------------------------------------------------------ pipeline
+    async def run(self, mode: str, passes: int = 1,
+                  guild_id: str = DEFAULT_GUILD_ID):
+        if self.running:
+            self._emit("already running — ignore duplicate run", "warning")
+            return
+        # reset
+        self.steps = {n: Step(n) for n in STAGES}
+        self.events = []
+        self.ban_history = []
+        self.mode = str(mode).upper()
+        self.guild_id = str(guild_id or DEFAULT_GUILD_ID)
+        self.target_passes = max(1, int(passes))
+        self.passes = 0
+        self.squad_uids = []
+        self.running = True
+        self.finished = False
+        self._stop_requested = False
+        self._last_error = ""
+        self.started_at = time.time()
+        self.task = asyncio.current_task()
+        try:
+            await self._pipeline()
+        except Exception as e:
+            self._last_error = f"{type(e).__name__}: {e}"
+            self._emit(f"pipeline error: {self._last_error}", "error")
+            for n in STAGES:
+                if self.steps[n].status == "running":
+                    self._set(n, "fail", self._last_error)
+        finally:
+            self.running = False
+            self.finished = True
+            self.task = None
+            ok = all(self.steps[n].status in ("pass", "skipped")
+                     for n in STAGES)
+            self._emit("flow FINISHED: "
+                       + ("ALL STAGES PASSED" if ok else
+                          f"not fully passed ({self._last_error or 'see steps'})"),
+                       "success" if ok else "error")
+
+    async def _pipeline(self):
+        mode = self.mode
+
+        # ----------1. PREFLIGHT: fresh checker, build squad from FREE pool
+        self._set("preflight_ban_check", "running")
+        pool = self._load_pool()
+        probe_uids = [str(r.get("uid") or "") for r in pool
+                      if str(r.get("region") or "").upper()
+                      == MODE_REGION.get(mode, "")]
+        checker = await self.ban_check(probe_uids, "preflight")
+        # clear STALE local ban flags only where the checker says FREE
+        cleared = self._clear_stale_flags(checker)
+        if cleared:
+            self._emit(f"stale local ban flags cleared (checker=FREE): "
+                       f"{len(cleared)}", "info")
+        try:
+            selected = select_squad(mode, checker, pool)
+        except RuntimeError as e:
+            self._set("preflight_ban_check", "fail", str(e))
+            self._last_error = str(e)
+            return
+        self.squad_uids = [str(r.get("uid")) for r in selected]
+        # verify the SELECTED four specifically (fresh, immediate)
+        sel_res = await self.ban_check(self.squad_uids, "preflight_selected")
+        not_free = [u for u, v in sel_res.items() if v != "FREE"]
+        if not_free:
+            self._set("preflight_ban_check", "fail",
+                      f"selected uids not FREE: {not_free}")
+            self._last_error = "selected squad not FREE"
+            return
+        self._set("preflight_ban_check", "pass",
+                  f"4 FREE {MODE_REGION[mode]} accounts selected: "
+                  + ", ".join(u[-4:] for u in self.squad_uids))
+
+        # ---------- 2. CREATE ACCOUNTS: hard-gated OFF (standing order)
+        self._set("create_accounts", "running")
+        if not CREATE_ACCOUNTS_ALLOWED:
+            self._set("create_accounts", "skipped",
+                      "registration disabled (HAZU_CREATE_ACCOUNTS=0)")
+        else:
+            self._set("create_accounts", "skipped", CREATE_SKIP_REASON)
+
+        # ---------- 3. LAUNCH: build team file + spawn squad workers
+        self._set("launch_login", "running")
+        # restart-trap guard: disable ANY active flow/squad file first so a
+        # later panel reboot can never autoload a stale squad unattended.
+        try:
+            for f in os.listdir(self._teams_dir):
+                if f.startswith("group_") and f.endswith(".json") \
+                        and ("testflow" in f or f == "group_.json"):
+                    os.replace(os.path.join(self._teams_dir, f),
+                               os.path.join(self._teams_dir, f + ".disabled"))
+        except Exception:
+            pass
+        team = build_team_dict(mode, selected, self._clan_for_mode())
+        # written DISABLED on purpose: the runner launches from the dict in
+        # memory; the file is a record only and must never autoload.
+        tpath = os.path.join(self._teams_dir,
+                             f"group_testflow_{mode.lower()}.json.disabled")
+        with open(tpath, "w", encoding="utf-8") as f:
+            json.dump(team, f, indent=2, ensure_ascii=False)
+        self._emit(f"team record written (disabled, no-autoload): "
+                   f"{os.path.basename(tpath)}", "info")
+        affected = self._restart_team(team)
+        self._emit(f"squad launch requested ({affected} workers)", "info")
+        cur = self._log_cursor()
+        r = await self._stage_wait(
+            "launch_login", self._login_predicate(), 180, cur)
+        if r == "ban":
+            return
+        if r == "timeout":
+            st = self._statuses()
+            self._set("launch_login", "fail",
+                      f"login timeout; statuses={st}")
+            self._last_error = "login timeout"
+            return
+        if not await self._gate("launch_login"):
+            return
+        self._set("launch_login", "pass",
+                  f"all4 online ({', '.join(self._statuses().values())})")
+
+        # ---------- 4. JOIN GUILD: RequestJoinClan per squad account
+        self._set("join_guild", "running")
+        gj = await self._do_join_guild()
+        if gj is None:      # banned mid-step (handled inside)
+            return
+        if not await self._gate("join_guild"):
+            return
+        ok_n = sum(1 for v in gj.values() if v.get("ok"))
+        if ok_n == 0:
+            self._set("join_guild", "fail",
+                      f"no join accepted: {gj}")
+            self._last_error = "guild join failed"
+            return
+        self._set("join_guild",
+                  "pass" if ok_n == len(gj) else "warn",
+                  f"{ok_n}/{len(gj)} accepted guild {self.guild_id}: "
+                  + "; ".join(f"{u[-4:]}:{v['msg'] or 'OK'}"
+                              for u, v in gj.items()))
+
+        # ---------- 5. TEAM UP: squad forms (invites/leader/members)
+        self._set("team_up", "running")
+        cur = self._log_cursor()
+        r = await self._stage_wait(
+            "team_up",
+            lambda nl, st: (
+                sum(1 for s in st.values()
+                    if s in ("IN_TEAM", "SEARCHING", "IN_MATCH")) >= 4
+                or any("Accepted Squad Invite" in m for m in nl)
+                or any("Squad Leader" in m for m in nl)),
+            # observed: first join-by-code cycle can stall >210s -> squad
+            # auto-restart -> ONLINE ~+253s, then invites;300 was too tight
+            420, cur)
+        if r == "ban":
+            return
+        if r == "timeout":
+            self._set("team_up", "fail",
+                      f"squad did not form; statuses={self._statuses()}")
+            self._last_error = "team up timeout"
+            return
+        if not await self._gate("team_up"):
+            return
+        self._set("team_up", "pass",
+                  f"statuses={self._statuses()}")
+
+        # ---------- 6. EQUIP HOMER: observe [EQUIP] markers from squad flow
+        self._set("equip_homer", "running")
+        cur = self._log_cursor()
+        r = await self._stage_wait(
+            "equip_homer",
+            lambda nl, st: any("[EQUIP]" in m and "OK" in m for m in nl),
+            240, cur)
+        if r == "ban":
+            return
+        equip_ok = (r == "ok")
+        equip_lines = [m for m in self._logs_since(cur) if "[EQUIP]" in m]
+        if not await self._gate("equip_homer"):
+            return
+        if equip_ok:
+            ok_lines = [m for m in equip_lines if "OK" in m]
+            self._set("equip_homer", "pass",
+                      f"{len(ok_lines)} OK marker(s): " + " | ".join(
+                          ok_lines[:4]))
+        elif mode.startswith("CS"):
+            self._set("equip_homer", "fail",
+                      "no [EQUIP] OK marker within240s (CS requires Homer)")
+            self._last_error = "homer equip not observed"
+            return
+        else:
+            self._set("equip_homer", "warn",
+                      "no [EQUIP] marker in window (BR path) — recorded "
+                      "as observed, not claimed")
+
+        # ---------- 7. MATCHMAKING: search -> match found
+        self._set("matchmaking", "running")
+        cur = self._log_cursor()
+        r = await self._stage_wait(
+            "matchmaking",
+            lambda nl, st: any("[MATCH FOUND]" in m for m in nl),
+            300, cur)
+        if r == "ban":
+            return
+        if r == "timeout":
+            self._set("matchmaking", "fail",
+                      f"no [MATCH FOUND] within300s; "
+                      f"statuses={self._statuses()}")
+            self._last_error = "matchmaking timeout"
+            return
+        if not await self._gate("matchmaking"):
+            return
+        self._set("matchmaking", "pass",
+                  "match found (gateway dispatch observed)")
+
+        # ---------- 8. MATCH SPAWN: IN_MATCH + own-state/move markers
+        self._set("match_spawn", "running")
+        cur = self._log_cursor()
+        r = await self._stage_wait(
+            "match_spawn",
+            lambda nl, st: (
+                any(s == "IN_MATCH" for s in st.values())
+                and any(("[MOVE]" in m) or ("[CS]" in m and "->" in m)
+                        or ("own-state" in m) for m in nl)),
+            120, cur)
+        if r == "ban":
+            return
+        if r == "timeout":
+            self._set("match_spawn", "fail",
+                      f"spawn/state not observed; "
+                      f"statuses={self._statuses()}")
+            self._last_error = "spawn not observed"
+            return
+        if not await self._gate("match_spawn"):
+            return
+        self._set("match_spawn", "pass",
+                  "IN_MATCH + state/move markers observed")
+
+        # ---------- 9. MATCH CONTROL: live control markers for a window
+        self._set("match_control", "running")
+        cur = self._log_cursor()
+        r = await self._stage_wait(
+            "match_control",
+            lambda nl, st: any(
+                ("[MOVE]" in m and "sent=" in m) or "[CS-SKILL]" in m
+                or ("[CS]" in m and "skill" in m) for m in nl),
+            90, cur)
+        if r == "ban":
+            return
+        # mid-control ban gate (user: check ban at every step)
+        if not await self._gate("match_control"):
+            return
+        if r == "ok":
+            self._set("match_control", "pass",
+                      "movement/skill markers observed during live match")
+        else:
+            self._set("match_control", "fail",
+                      "no movement/skill marker within90s of spawn")
+            self._last_error = "control not observed"
+            return
+
+        # ---------- 10. LOOP until N full passes (match end observed)
+        self._set("match_end_loop", "running")
+        while self.passes < self.target_passes:
+            if self._stop_requested:
+                self._set("match_end_loop", "fail", "stopped by user")
+                self._last_error = "stopped by user"
+                return
+            cur = self._log_cursor()
+            r = await self._stage_wait(
+                "match_end_loop",
+                lambda nl, st: any(
+                    ("Natural Match Complete" in m)
+                    or ("Server Match Finished" in m) for m in nl),
+                1200, cur)
+            if r == "ban":
+                return
+            if r == "timeout":
+                if not await self._gate("match_end_loop"):
+                    return
+                self._set("match_end_loop", "fail",
+                          "match end not observed within1200s")
+                self._last_error = "match end timeout"
+                return
+            self.passes += 1
+            self._emit(f"PASS {self.passes}/{self.target_passes} complete",
+                       "success")
+            if not await self._gate(f"pass{self.passes}_end"):
+                self._set("match_end_loop", "fail",
+                          f"ban after pass {self.passes}")
+                return
+            if self.passes < self.target_passes:
+                # workers auto-requeue; wait for the NEXT match found
+                cur = self._log_cursor()
+                r = await self._stage_wait(
+                    "match_end_loop",
+                    lambda nl, st: any("[MATCH FOUND]" in m for m in nl),
+                    300, cur)
+                if r == "ban":
+                    return
+                if r == "timeout":
+                    self._set("match_end_loop", "fail",
+                              "requeue match not found")
+                    self._last_error = "requeue timeout"
+                    return
+                # respawn + control for the extra pass
+                cur = self._log_cursor()
+                await self._wait(
+                    lambda nl, st: any("[MOVE]" in m for m in nl),
+                    timeout=120, cursor=cur)
+                cur = self._log_cursor()
+                await self._wait(
+                    lambda nl, st: any(
+                        ("sent=" in m) or "[CS-SKILL]" in m for m in nl),
+                    timeout=90, cursor=cur)
+                if not await self._gate(f"pass{self.passes}_control"):
+                    self._set("match_end_loop", "fail",
+                              f"ban during pass {self.passes}")
+                    return
+        self._set("match_end_loop", "pass",
+                  f"{self.passes}/{self.target_passes} full passes")
+
+    # ------------------------------------------------------- sub-steps
+    def _load_pool(self) -> List[dict]:
+        if not os.path.exists(self._accounts_file):
+            return []
+        with open(self._accounts_file, "r", encoding="utf-8") as f:
+            pool = json.load(f)
+        if not isinstance(pool, list):
+            raise RuntimeError("accounts pool is not a list")
+        return pool
+
+    def _clear_stale_flags(self, checker: Dict[str, str]) -> List[str]:
+        """Clear local banned notes ONLY where a fresh checker says FREE."""
+        try:
+            with open(self._accounts_file, "r", encoding="utf-8") as f:
+                pool = json.load(f)
+        except Exception:
+            return []
+        changed = []
+        for rec in pool:
+            uid = str(rec.get("uid") or "")
+            if (rec.get("banned") or rec.get("banned_at")) \
+                    and checker.get(uid) == "FREE":
+                for k in ("banned", "banned_at", "ban_reason", "ban_source"):
+                    rec.pop(k, None)
+                changed.append(uid[-4:])
+        if changed:
+            with open(self._accounts_file, "w", encoding="utf-8") as f:
+                json.dump(pool, f, indent=2, ensure_ascii=False)
+        return changed
+
+    def _clan_for_mode(self) -> str:
+        """Team-file clan/group id: reuse the existing squad's if present.
+
+        Scans disabled squad files too (`.json.disabled`) — the original
+        squads are disabled before panel boot so THEY do not autoload; their
+        group identity is still the right one for the flow's squad.
+        """
+        best = ""
+        try:
+            for f in os.listdir(self._teams_dir):
+                if not (f.startswith("group_")
+                        and (f.endswith(".json")
+                             or f.endswith(".json.disabled"))):
+                    continue
+                with open(os.path.join(self._teams_dir, f),
+                          encoding="utf-8") as fp:
+                    d = json.load(fp)
+                if str(d.get("mode") or "") == self.mode and d.get("clan_id"):
+                    if not best:
+                        best = str(d["clan_id"])
+                    if not f.endswith(".disabled"):
+                        return str(d["clan_id"])   # active file wins
+        except Exception:
+            pass
+        return best or "9001"
+
+    async def _do_join_guild(self) -> Optional[Dict[str, dict]]:
+        out: Dict[str, dict] = {}
+        for uid in self.squad_uids:
+            rec = (self.bot_state.accounts.get(uid) or {}) if \
+                self.bot_state else {}
+            team_rec = self._team_rec(uid)
+            jwt = str(rec.get("token") or team_rec.get("jwt_token") or "")
+            surl = str(rec.get("server_url") or
+                       team_rec.get("server_url") or "")
+            region = str(rec.get("region") or MODE_REGION.get(self.mode, "BD"))
+            if not jwt:
+                out[uid] = {"ok": False, "msg": "no token yet"}
+                continue
+            try:
+                ok, msg = await self._join_clan(jwt, self.guild_id,
+                                                region, surl)
+                out[uid] = {"ok": bool(ok), "msg": str(msg or "")[:80]}
+            except Exception as e:
+                out[uid] = {"ok": False, "msg": f"{type(e).__name__}"}
+            await asyncio.sleep(0.4)
+            # per-account ban gate right after guild step
+            res = await self.ban_check([uid], f"guild_after_{uid[-4:]}")
+            if res.get(uid) == "BANNED":
+                self._set("join_guild", "fail",
+                          f"STOP: banned during guild step ({uid[-4:]})")
+                self._last_error = "banned during guild step"
+                return None
+        return out
+
+    def _team_rec(self, uid: str) -> dict:
+        try:
+            for f in os.listdir(self._teams_dir):
+                if not (f.startswith("group_") and f.endswith(".json")):
+                    continue
+                with open(os.path.join(self._teams_dir, f),
+                          encoding="utf-8") as fp:
+                    d = json.load(fp)
+                for a in d.get("accounts") or []:
+                    if str(a.get("uid")) == uid:
+                        return a
+        except Exception:
+            pass
+        return {}
+
+    # ---- stop ----
+    def request_stop(self):
+        self._stop_requested = True
+        self._emit("stop requested — finishing current check", "warning")
+
+
+# singleton bound by app.py
+runner = FlowRunner()

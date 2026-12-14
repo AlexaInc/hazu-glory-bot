@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FF Intel · HAZU</title>
+<style>
+:root{
+  --bg:#0b0e14; --panel:#121722; --panel2:#161d2b; --line:#232c3f;
+  --text:#dce3f0; --muted:#8b97ad; --accent:#4da3ff; --ok:#37d67a;
+  --bad:#ff5d6c; --warn:#ffb454;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);
+  font:14px/1.5 "Segoe UI",system-ui,sans-serif;min-height:100vh;padding:26px}
+h1{font-size:20px;letter-spacing:.5px}
+h1 span{color:var(--accent)}
+.sub{color:var(--muted);font-size:12px;margin:4px 0 20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+.card h2{font-size:14px;text-transform:uppercase;letter-spacing:1.2px;
+  color:var(--accent);margin-bottom:12px}
+.row{display:flex;gap:8px;margin-bottom:10px}
+input,select,button{background:var(--panel2);border:1px solid var(--line);
+  color:var(--text);border-radius:8px;padding:9px 11px;font-size:13px;outline:none}
+input:focus,select:focus{border-color:var(--accent)}
+input{flex:1;min-width:0}
+button{background:var(--accent);color:#041020;font-weight:600;cursor:pointer;
+  border:none;white-space:nowrap}
+button:hover{filter:brightness(1.12)}
+button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+pre{background:#0a0d13;border:1px solid var(--line);border-radius:8px;
+  padding:12px;font-size:12px;overflow:auto;max-height:260px;white-space:pre-wrap;
+  word-break:break-all;color:#b9c6dd}
+.tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:11px;font-weight:700}
+.t-ok{background:rgba(55,214,122,.15);color:var(--ok)}
+.t-bad{background:rgba(255,93,108,.15);color:var(--bad)}
+.t-warn{background:rgba(255,180,84,.15);color:var(--warn)}
+.t-mute{background:rgba(139,151,173,.15);color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600;text-transform:uppercase;font-size:11px}
+.note{font-size:12px;color:var(--muted);margin-top:8px}
+.back{display:inline-block;color:var(--muted);font-size:12px;margin-bottom:14px;
+  text-decoration:none}
+.back:hover{color:var(--accent)}
+</style>
+</head>
+<body>
+<a class="back" href="/dashboard">&larr; dashboard</a>
+<h1>FF <span>Intel</span></h1>
+<div class="sub">External-source intelligence module · surveyed community repos wired in
+ (report §27.12) · ban checks always use the in-game id (§27.10)</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>Ban check · Garena support checker</h2>
+    <div class="row">
+      <input id="ban-uid" placeholder="in-game id (account_id), e. 19427812668">
+      <button onclick="doBan()">Check</button>
+    </div>
+    <div class="note">Login uids return false FREE / T_P_WRONG_ACCOUNT — always
+      query with the in-game id.</div>
+    <pre id="ban-out">—</pre>
+  </div>
+
+  <div class="card">
+    <h2>Profile · HL Gaming API</h2>
+    <div class="row">
+      <input id="pf-uid" placeholder="player uid">
+      <select id="pf-region">
+        <option>NA</option><option>BD</option><option>IND</option><option>ID</option>
+        <option>ME</option><option>PK</option><option>VN</option><option>TH</option>
+        <option>BR</option><option>SG</option>
+      </select>
+      <button onclick="doProfile()">Fetch</button>
+    </div>
+    <div class="note">Needs HL_USERUID + HL_API_KEY in the panel environment
+      (signup: hlgamingofficial.com).</div>
+    <pre id="pf-out">—</pre>
+  </div>
+
+  <div class="card">
+    <h2>Likes · RapidAPI free-fire-like1</h2>
+    <div class="row">
+      <input id="lk-uid" placeholder="player uid to like">
+      <button onclick="doLike()">Send likes</button>
+    </div>
+    <div class="note">Needs RAPIDAPI_KEY in the panel environment. Session-gated.</div>
+    <pre id="lk-out">—</pre>
+  </div>
+
+  <div class="card" style="grid-column:1/-1">
+    <h2>Source health (surveyed Dec 14, 2026)</h2>
+    <table id="src-tbl">
+      <thead><tr><th>Source</th><th>Role</th><th>Status</th><th>Note</th></tr></thead>
+      <tbody><tr><td colspan="4">loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+async function jget(u){const r=await fetch(u);return r.json();}
+async function jpost(u,b){const r=await fetch(u,{method:'POST',
+  headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+  return r.json();}
+function show(id,obj){document.getElementById(id).textContent=
+  JSON.stringify(obj,null,2);}
+async function doBan(){
+  const uid=document.getElementById('ban-uid').value.trim();
+  show('ban-out',{checking:uid});
+  try{show('ban-out',await jget('/api/intel/ban?uid='+encodeURIComponent(uid)));}
+  catch(e){show('ban-out',{error:String(e)});}
+}
+async function doProfile(){
+  const uid=document.getElementById('pf-uid').value.trim();
+  const region=document.getElementById('pf-region').value;
+  show('pf-out',{fetching:uid,region});
+  try{show('pf-out',await jget('/api/intel/profile?uid='+encodeURIComponent(uid)+
+    '&region='+encodeURIComponent(region)));}
+  catch(e){show('pf-out',{error:String(e)});}
+}
+async function doLike(){
+  const uid=document.getElementById('lk-uid').value.trim();
+  show('lk-out',{sending:uid});
+  try{show('lk-out',await jpost('/api/intel/like',{uid}));}
+  catch(e){show('lk-out',{error:String(e)});}
+}
+const TAG={alive:'t-ok','needs-key':'t-warn',dead:'t-bad',broken:'t-bad',
+  irrelevant:'t-mute','readme-only':'t-mute',simulation:'t-mute'};
+(async()=>{
+  try{
+    const s=await jget('/api/intel/sources');
+    const rows=(s.sources||[]).map(x=>
+      `<tr><td>${x.name}</td><td>${x.role}</td>`+
+      `<td><span class="tag ${TAG[x.status]||'t-mute'}">${x.status}</span></td>`+
+      `<td>${x.note||''}</td></tr>`).join('');
+    document.querySelector('#src-tbl tbody').innerHTML=rows;
+  }catch(e){
+    document.querySelector('#src-tbl tbody').innerHTML=
+      `<tr><td colspan="4">failed to load: ${e}</td></tr>`;
+  }
+})();
+</script>
+</body>
+</html>

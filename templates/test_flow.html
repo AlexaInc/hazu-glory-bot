@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HAZU · E2E Test Flow</title>
+<style>
+:root{
+  --bg:#0f0d0d;--card:#171414;--line:#2a2424;--text:#f3ece5;--mut:#9b8f86;
+  --hz:#e94830;--ok:#37c978;--warn:#e9b949;--err:#ef5b5b;--run:#5aa9ff;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif;padding:24px}
+h1{font-size:22px;margin-bottom:4px}
+h1 em{color:var(--hz);font-style:normal}
+.sub{color:var(--mut);margin-bottom:18px;font-size:13px}
+a.back{color:var(--hz);text-decoration:none;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin-bottom:10px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+select,input[type=number]{background:#100e0e;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font-size:14px}
+button{border:0;border-radius:8px;padding:9px 18px;font-size:14px;font-weight:600;cursor:pointer}
+.btn-run{background:var(--hz);color:#fff}
+.btn-stop{background:#3a2323;color:var(--err);border:1px solid var(--err)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;text-transform:uppercase}
+.st-pending{background:#262121;color:var(--mut)}
+.st-running{background:#12283f;color:var(--run)}
+.st-pass{background:#0f2e1d;color:var(--ok)}
+.st-fail{background:#381616;color:var(--err)}
+.st-skipped{background:#2c2a1a;color:var(--warn)}
+.st-warn{background:#2c2a1a;color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+td.detail{color:var(--mut);font-size:12px;word-break:break-word}
+.kv{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin-bottom:8px}
+.kv b{color:var(--text)}
+#events{max-height:280px;overflow:auto;font:12px/1.6 ui-monospace,Consolas,monospace;background:#100e0e;border:1px solid var(--line);border-radius:8px;padding:10px}
+#events div{padding:1px 0}
+.lv-success{color:var(--ok)} .lv-error{color:var(--err)} .lv-warning{color:var(--warn)} .lv-info{color:#8fb8d8}
+.ban-free{color:var(--ok);font-weight:700}
+.ban-banned{color:var(--err);font-weight:700}
+.ban-error{color:var(--warn);font-weight:700}
+.rules{font-size:12px;color:var(--mut);margin-top:6px}
+.rules li{margin-left:18px;margin-bottom:3px}
+.pill{font-size:11px;background:#262121;border:1px solid var(--line);border-radius:6px;padding:1px 7px;color:var(--mut)}
+</style>
+</head>
+<body>
+<a class="back" href="/dashboard">&larr; Back to control panel</a>
+<h1>E2E <em>Test Flow</em> <span class="pill">ban-gated live pipeline</span></h1>
+<div class="sub">create&nbsp;&rarr;&nbsp;guild&nbsp;&rarr;&nbsp;equip&nbsp;Homer&nbsp;&rarr;&nbsp;team&nbsp;up&nbsp;&rarr;&nbsp;matchmaking&nbsp;&rarr;&nbsp;spawn&nbsp;(CS/BR)&nbsp;&rarr;&nbsp;control&nbsp;&rarr;&nbsp;loop</div>
+
+<div class="card">
+  <h2>Run</h2>
+  <div class="row">
+    <label>Mode
+      <select id="mode">
+        <option value="CS_RANKED">CS Ranked (NA)</option>
+        <option value="BR_RANKED">BR Ranked (BD)</option>
+      </select>
+    </label>
+    <label>Full passes
+      <input type="number" id="passes" min="1" max="5" value="1" style="width:70px">
+    </label>
+    <label>Guild ID
+      <input type="text" id="guild" value="3101807266" style="width:130px">
+    </label>
+    <button class="btn-run" id="btnRun" onclick="runFlow()">▶ Run flow</button>
+    <button class="btn-stop" id="btnStop" onclick="stopFlow()" disabled>■ Stop</button>
+    <span id="runState" class="badge st-pending">idle</span>
+  </div>
+  <div class="kv" style="margin-top:10px">
+    <span>passes <b id="kPasses">0/1</b></span>
+    <span>squad <b id="kSquad">—</b></span>
+    <span>mode <b id="kMode">—</b></span>
+    <span>last error <b id="kErr">—</b></span>
+  </div>
+  <div class="rules">
+    <b>Enforced in code:</b>
+    <ul>
+      <li>No account creation — registration stays prohibited until the ban investigation resolves; FREE pools are used instead.</li>
+      <li>Fresh support-checker ban gate before <b>every</b> stage; any BANNED uid halts the flow immediately.</li>
+      <li>Only checker-FREE accounts are launched; no bypass, no session tricks, no proxy.</li>
+      <li>Stale local ban notes are cleared only when a fresh checker result says FREE.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Stages</h2>
+  <table id="steps">
+    <thead><tr><th style="width:180px">Stage</th><th style="width:90px">Status</th><th>Detail</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h2>Ban checks (every stage)</h2>
+  <table id="bans">
+    <thead><tr><th style="width:90px">When</th><th>Results (last4 of uid)</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h2>Flow events</h2>
+  <div id="events"></div>
+</div>
+
+<script>
+let tick = null;
+function cls(s){return 'badge st-'+s;}
+async function jpost(url, body){
+  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
+                              body: JSON.stringify(body||{})});
+  return r.json();
+}
+async function refresh(){
+  try{
+    const r = await fetch('/api/test_flow/state');
+    const d = await r.json();
+    const f = d.flow || {};
+    document.getElementById('runState').textContent =
+      f.running ? 'running' : (f.finished ? 'finished' : 'idle');
+    document.getElementById('runState').className =
+      'badge ' + (f.running ? 'st-running' : (f.finished ? 'st-pass' : 'st-pending'));
+    document.getElementById('btnRun').disabled = !!f.running;
+    document.getElementById('btnStop').disabled = !f.running;
+    document.getElementById('kPasses').textContent = (f.passes||0)+'/'+(f.target_passes||1);
+    document.getElementById('kMode').textContent = f.mode || '—';
+    document.getElementById('kErr').textContent = f.last_error || 'none';
+    document.getElementById('kSquad').textContent =
+      (f.squad_uids||[]).map(u=>String(u).slice(-4)).join(', ') || '—';
+    const tb = document.querySelector('#steps tbody');
+    tb.innerHTML = (f.steps||[]).map(s =>
+      `<tr><td>${s.name}</td><td><span class="${cls(s.status)}">${s.status}</span></td>`+
+      `<td class="detail">${(s.detail||'').replace(/</g,'&lt;')}</td></tr>`).join('');
+    const bb = document.querySelector('#bans tbody');
+    bb.innerHTML = (f.ban_history||[]).slice().reverse().map(b => {
+      const cells = Object.entries(b.results||{}).map(([u,v])=>{
+        const c = v==='FREE'?'ban-free':(v==='BANNED'?'ban-banned':'ban-error');
+        return `<span class="${c}">${String(u).slice(-4)}:${v}</span>`;
+      }).join(' &nbsp;');
+      const t = new Date(b.at*1000).toLocaleTimeString();
+      return `<tr><td>${b.when}</td><td>${t} &nbsp; ${cells}</td></tr>`;
+    }).join('') || '<tr><td colspan=2 class="detail">no checks yet</td></tr>';
+    const ev = document.getElementById('events');
+    ev.innerHTML = (f.events||[]).slice().reverse().map(e =>
+      `<div class="lv-${e.level}">[${e.time}] ${e.message.replace(/</g,'&lt;')}</div>`).join('');
+  }catch(e){ /* panel polling hiccup — retry next tick */ }
+}
+async function runFlow(){
+  const res = await jpost('/api/test_flow/run', {
+    mode: document.getElementById('mode').value,
+    passes: parseInt(document.getElementById('passes').value||'1',10),
+    guild_id: document.getElementById('guild').value.trim()
+  });
+  if(!res.ok) alert(res.error||'run rejected');
+  refresh();
+}
+async function stopFlow(){ await jpost('/api/test_flow/stop', {}); refresh(); }
+refresh();
+tick = setInterval(refresh, 2000);
+</script>
+</body>
+</html>

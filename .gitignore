@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.log
+
+# runtime state — never commit (credentials/tokens/device ids)
+accounts.json
+token_cache.json
+users.json
+devices.json
+glory.json
+clan_history.json
+clan_state.json
+coupons.json
+notices.json
+backups/
+teams/
