@@ -3693,6 +3693,8 @@ async def phase_tick_2000_worker(sock, ip, port, key_bytes, mask, state, stop_ev
 
 async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, label='', cs_sm=None):
     loop = asyncio.get_running_loop()
+    sent = 0
+    last_report = time.time() + 10.0
 
     async def wait(seconds):
         try:
@@ -3806,6 +3808,16 @@ async def auto_move_loop(sock, ip, port, key_bytes, mask, state, stop_event, lab
             res = _udp_send(loop, sock, pkt, (ip, port))
             if res is not None:
                 await res
+            sent += 1
+            if time.time() >= last_report:
+                # periodic control telemetry (the send itself is silent):
+                # proves live movement to operators/flow gates without
+                # flooding the log (every 10s, matching movement_worker's
+                # `sent=` marker format)
+                last_report = time.time() + 10.0
+                print_info(f'[MOVE]{label} sent={sent} '
+                           f'bootstrap={bool(getattr(state, "bootstrap", False))} '
+                           f'slot={state.slot} rtt={int(rtt)}ms')
         except Exception as e:
             if DEBUG_TEAM_PACKETS:
                 print_warning(f'[MOVE]{label} send err: {e}')
@@ -5007,7 +5019,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
     current_account_data = account_data
     reconnect_count_total = 0
     region_index = 0
-    current_search_region = str(account_region or 'BD').upper()
+    current_search_region = str(account_region or 'SG').upper()
     _writer_ref = {'w': None}
     _team_active = {'flag': True}
     _search_started_at = {'t': None}

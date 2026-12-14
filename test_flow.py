@@ -62,6 +62,34 @@ CREATE_SKIP_REASON = (
 # mode -> (region, team-file template candidates)
 MODE_REGION = {k: os.environ.get("HAZU_FLOW_REGION", "SG")
                for k in ("CS_RANKED", "BR_RANKED", "CS_NORMAL")}
+
+# Engine-accurate match-end markers. The live squad path is br_engine, which
+# emits "Finished naturally" / "END cmd=103" / "] Complete |" (all tied to
+# completed=True + add_glory). "Match Closed" is the NON-complete teardown
+# (drop/abort, no glory) and must NOT count as a pass. The legacy play_game
+# strings are kept for the older account-worker path.
+MATCH_END_MARKERS = (
+    "Finished naturally",       # br_engine natural completion (glory +)
+    "END cmd=103",              # br_engine server match-end cmd (glory +)
+    "] Complete |",             # br_engine completed summary (glory +)
+    "Natural Match Complete",   # legacy play_game idle path (glory +)
+    "Server Match Finished",    # legacy play_game server end (glory +)
+)
+
+
+def is_match_end_line(line: str) -> bool:
+    """Pure: does this log line prove a COMPLETED match (glory earned)?"""
+    return any(s in line for s in MATCH_END_MARKERS)
+
+
+def is_control_line(line: str) -> bool:
+    """Pure: live match-control evidence (movement send or skill/ack)."""
+    if "stopped" in line:
+        return False  # loop-shutdown line, not live control
+    return (("[MOVE]" in line and "sent=" in line)
+            or "[CS-SKILL]" in line
+            or "[CS-ACK]" in line
+            or ("[CS]" in line and "skill" in line))
 DEFAULT_GUILD_ID = "3101807266"     # guild used by prior panel operations
 
 STAGES = [
@@ -668,9 +696,7 @@ class FlowRunner:
         cur = self._log_cursor()
         r = await self._stage_wait(
             "match_control",
-            lambda nl, st: any(
-                ("[MOVE]" in m and "sent=" in m) or "[CS-SKILL]" in m
-                or ("[CS]" in m and "skill" in m) for m in nl),
+            lambda nl, st: any(is_control_line(m) for m in nl),
             90, cur)
         if r == "ban":
             return
@@ -696,9 +722,7 @@ class FlowRunner:
             cur = self._log_cursor()
             r = await self._stage_wait(
                 "match_end_loop",
-                lambda nl, st: any(
-                    ("Natural Match Complete" in m)
-                    or ("Server Match Finished" in m) for m in nl),
+                lambda nl, st: any(is_match_end_line(m) for m in nl),
                 1200, cur)
             if r == "ban":
                 return

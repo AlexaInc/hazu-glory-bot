@@ -234,6 +234,46 @@ class LoginPredicateTests(unittest.TestCase):
         self.assertFalse(pred(["[LOGIN] Guest u1..."], {"u1": "?", "u2": "?"}))
 
 
+class MatchMarkerTests(unittest.TestCase):
+    """Engine-accurate end/control markers (br_engine is the live path)."""
+
+    def test_engine_end_markers_recognized(self):
+        for line in (
+            "[MATCH #3] Finished naturally (UDP idle)",
+            "[MATCH #3] Finished naturally (UDP closed 42s)",
+            "[MATCH #3] END cmd=103",
+            "[MATCH #1] Complete | UID: 8566719501 | Active: 0 live",
+        ):
+            self.assertTrue(test_flow.is_match_end_line(line), line)
+
+    def test_legacy_end_markers_recognized(self):
+        self.assertTrue(test_flow.is_match_end_line(
+            "[MATCH #1] Server Match Finished! (CMD: 103)"))
+        self.assertTrue(test_flow.is_match_end_line(
+            "[MATCH #1] Natural Match Complete (Idle Timeout)"))
+
+    def test_drop_close_is_not_a_pass(self):
+        # "Match Closed" = NON-complete teardown (no glory) — must not pass
+        self.assertFalse(test_flow.is_match_end_line(
+            "[MATCH #1] Match Closed | Active: 0 live | Total Live: 0"))
+        self.assertFalse(test_flow.is_match_end_line("[MATCH #1] Handshake timeout"))
+
+    def test_control_markers(self):
+        self.assertTrue(test_flow.is_control_line(
+            "[MOVE] #2 sent=17 idle(0) rate=5x"))
+        self.assertTrue(test_flow.is_control_line(
+            "[MOVE] #2 sent=42 bootstrap=True slot=1 rtt=60ms"))
+        self.assertTrue(test_flow.is_control_line(
+            "[CS-SKILL] #2 round=1 pos=(100,2,300) seq=1412/1414/248/250+r248"))
+        self.assertTrue(test_flow.is_control_line(
+            "[CS-ACK] #1 sent reliable-ack #1 cmd=5 oid=260 -> 0501"))
+
+    def test_non_control_lines(self):
+        self.assertFalse(test_flow.is_control_line("[MOVE] #2 stopped sent=0"))
+        self.assertFalse(test_flow.is_control_line("[MATCH FOUND] x -> udp"))
+        self.assertFalse(test_flow.is_control_line("[CLOCK] #1 slot assigned"))
+
+
 class BanFastFailTests(unittest.TestCase):
     """[BANNED] log markers must fail a stage fast (no180s timeout)."""
 
