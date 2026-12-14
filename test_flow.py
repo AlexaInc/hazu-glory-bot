@@ -90,6 +90,32 @@ def is_control_line(line: str) -> bool:
             or "[CS-SKILL]" in line
             or "[CS-ACK]" in line
             or ("[CS]" in line and "skill" in line))
+
+
+def is_spawn_line(line: str) -> bool:
+    """Pure: positive spawn/ingress evidence.
+
+    The bare "own-state" substring is NOT sufficient on its own: during the
+    Dec 13 blocked state the engine printed
+    `[LOADING_END] #1 cmd899 x2 retry (still no own-state)` every 8s, which
+    would have falsely satisfied a naive substring gate while the player was
+    never spawned. Negative phrasings are rejected; movement/CS progression
+    lines and a nonzero CS-DIAG slot assignment count as positive.
+    """
+    if "waiting own-state" in line or "still no own-state" in line:
+        return False            # pre-spawn wait / LOADING_END blocked state
+    if "[MOVE]" in line:
+        return True             # bootstrap or live movement telemetry
+    if "no own-state" in line:
+        return False            # other blocked-state prints without movement
+    if "[CS]" in line and "->" in line:
+        return True             # CS join progression
+    if "own-state" in line:
+        return True             # any other positive own-state mention
+    m = re.search(r"\bslot\s+(\d+)\b", line)
+    if m and int(m.group(1)) > 0:
+        return True             # CS-DIAG: server assigned a slot
+    return False
 DEFAULT_GUILD_ID = "3101807266"     # guild used by prior panel operations
 
 STAGES = [
@@ -675,8 +701,7 @@ class FlowRunner:
             "match_spawn",
             lambda nl, st: (
                 any(s == "IN_MATCH" for s in st.values())
-                and any(("[MOVE]" in m) or ("[CS]" in m and "->" in m)
-                        or ("own-state" in m) for m in nl)),
+                and any(is_spawn_line(m) for m in nl)),
             120, cur)
         if r == "ban":
             return

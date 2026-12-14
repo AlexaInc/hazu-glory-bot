@@ -1,0 +1,239 @@
+{
+ "swept_at": "2026-12-14T13:38:47.340760Z",
+ "results": [
+  {
+   "account_id": "19420330824",
+   "region": "BD",
+   "login_uid": "8563154148",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19420331890",
+   "region": "BD",
+   "login_uid": "8563154413",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19420332815",
+   "region": "BD",
+   "login_uid": "8563154728",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19420333659",
+   "region": "BD",
+   "login_uid": "8563155093",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19420334751",
+   "region": "BD",
+   "login_uid": "8563155535",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19420335593",
+   "region": "BD",
+   "login_uid": "8563155875",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19420336453",
+   "region": "BD",
+   "login_uid": "8563156186",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19420337325",
+   "region": "BD",
+   "login_uid": "8563156517",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421432977",
+   "region": "BD",
+   "login_uid": "8563600838",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421433724",
+   "region": "BD",
+   "login_uid": "8563601128",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421434421",
+   "region": "BD",
+   "login_uid": "8563601364",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421435132",
+   "region": "BD",
+   "login_uid": "8563601583",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421435850",
+   "region": "BD",
+   "login_uid": "8563601939",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421436605",
+   "region": "BD",
+   "login_uid": "8563602320",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421437302",
+   "region": "BD",
+   "login_uid": "8563602690",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421438018",
+   "region": "BD",
+   "login_uid": "8563602997",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421497932",
+   "region": "NA",
+   "login_uid": "8563628442",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421498550",
+   "region": "NA",
+   "login_uid": "8563628723",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421499039",
+   "region": "NA",
+   "login_uid": "8563628893",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421499465",
+   "region": "NA",
+   "login_uid": "8563629082",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421499917",
+   "region": "NA",
+   "login_uid": "8563629245",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421500456",
+   "region": "NA",
+   "login_uid": "8563629509",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421501200",
+   "region": "NA",
+   "login_uid": "8563629976",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19421501823",
+   "region": "NA",
+   "login_uid": "8563630135",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427746305",
+   "region": "BD",
+   "login_uid": "8566686401",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427755907",
+   "region": "IND",
+   "login_uid": "8566692151",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427763530",
+   "region": "ID",
+   "login_uid": "8566695814",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427771759",
+   "region": "ME",
+   "login_uid": "8566699926",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427780887",
+   "region": "PK",
+   "login_uid": "8566704805",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427788632",
+   "region": "VN",
+   "login_uid": "8566708699",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427796153",
+   "region": "TH",
+   "login_uid": "8566711808",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427805137",
+   "region": "BR",
+   "login_uid": "8566716311",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427812668",
+   "region": "NA",
+   "login_uid": "8566719501",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427859239",
+   "region": "NA",
+   "login_uid": "8566739940",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427867346",
+   "region": "NA",
+   "login_uid": "8566743463",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427882544",
+   "region": "NA",
+   "login_uid": "8566749978",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19427952619",
+   "region": "NA",
+   "login_uid": "8566780219",
+   "verdict": "BANNED(period=1)"
+  },
+  {
+   "account_id": "19428327331",
+   "region": "NA",
+   "login_uid": "8566951371",
+   "verdict": "BANNED(period=1)"
+  }
+ ],
+ "summary": {
+  "free": 0,
+  "banned": 38,
+  "error": 0,
+  "total": 38
+ }
+}
