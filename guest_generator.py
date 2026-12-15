@@ -105,7 +105,53 @@ DEVICES = [
     ("Vivo V2149", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 642L", "OpenGL ES 3.2"),
     ("OnePlus CPH2411", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 730", "OpenGL ES 3.2"),
     ("Poco M4 Pro 5G", "Android OS 12 / API-31 (SP1A.210812.016)", "Mali-G57 MC2", "OpenGL ES 3.2"),
+    # Root-cause expansion (2026-12-15): every account used to draw from only
+    # the7 tuples above — 37 accounts in a day meant each hardware fingerprint
+    # repeated ~5x, a mass-creation cluster that travels in the PAYLOAD (which
+    # is why IP/region/VPN/commit changes could not escape the ban fuse).
+    # Entries stay internally coherent (model <-> SoC GPU), using only the OS
+    # build strings already accepted by production logins.
+    ("Samsung SM-A546E", "Android OS 14 / API-34 (UP1A.231005.007)", "Mali-G68 MC4", "OpenGL ES 3.2"),
+    ("Samsung SM-S918B", "Android OS 14 / API-34 (UP1A.231005.007)", "Adreno (TM) 740", "OpenGL ES 3.2"),
+    ("Samsung SM-G998B", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 660", "OpenGL ES 3.2"),
+    ("Samsung SM-A155F", "Android OS 14 / API-34 (UP1A.231005.007)", "Mali-G57", "OpenGL ES 3.2"),
+    ("Samsung SM-E135F", "Android OS 13 / API-33 (TP1A.220624.014)", "Mali-G52", "OpenGL ES 3.2"),
+    ("Xiaomi 2201122G", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 730", "OpenGL ES 3.2"),
+    ("Redmi Note 11", "Android OS 12 / API-31 (SP1A.210812.016)", "Adreno (TM) 619", "OpenGL ES 3.2"),
+    ("Redmi Note 10 Pro", "Android OS 12 / API-31 (SP1A.210812.016)", "Adreno (TM) 642", "OpenGL ES 3.2"),
+    ("Poco X4 Pro 5G", "Android OS 12 / API-31 (SP1A.210812.016)", "Adreno (TM) 642L", "OpenGL ES 3.2"),
+    ("Poco M2102J20SG", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 660", "OpenGL ES 3.2"),
+    ("OnePlus LE2123", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 660", "OpenGL ES 3.2"),
+    ("Realme RMX3700", "Android OS 13 / API-33 (TP1A.220624.014)", "Mali-G710 MC10", "OpenGL ES 3.2"),
+    ("Realme RMX3560", "Android OS 12 / API-31 (SP1A.210812.016)", "Mali-G76 MC4", "OpenGL ES 3.2"),
+    ("Oppo CPH2381", "Android OS 12 / API-31 (SP1A.210812.016)", "Adreno (TM) 619", "OpenGL ES 3.2"),
+    ("Oppo CPH2451", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 740", "OpenGL ES 3.2"),
+    ("Vivo V2203", "Android OS 12 / API-31 (SP1A.210812.016)", "Mali-G710 MC10", "OpenGL ES 3.2"),
+    ("Vivo V2027", "Android OS 12 / API-31 (SP1A.210812.016)", "Adreno (TM) 612", "OpenGL ES 3.2"),
+    ("Infinix X670", "Android OS 12 / API-31 (SP1A.210812.016)", "Mali-G52 MC2", "OpenGL ES 3.2"),
+    ("Tecno LG7n", "Android OS 12 / API-31 (SP1A.210812.016)", "Mali-G52 MC2", "OpenGL ES 3.2"),
+    ("Samsung SM-A346E", "Android OS 14 / API-34 (UP1A.231005.007)", "Mali-G610 MC1", "OpenGL ES 3.2"),
+    ("Redmi Note 12", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 619", "OpenGL ES 3.2"),
+    ("Poco X5 Pro 5G", "Android OS 13 / API-33 (TP1A.220624.014)", "Adreno (TM) 642L", "OpenGL ES 3.2"),
+    ("Realme RMX3363", "Android OS 12 / API-31 (SP1A.210812.016)", "Mali-G52 MC2", "OpenGL ES 3.2"),
+    ("OnePlus CPH2415", "Android OS 14 / API-34 (UP1A.231005.007)", "Adreno (TM) 730", "OpenGL ES 3.2"),
+    ("Vivo V2309", "Android OS 14 / API-34 (UP1A.231005.007)", "Adreno (TM) 730", "OpenGL ES 3.2"),
+    ("Samsung SM-A225F", "Android OS 13 / API-33 (TP1A.220624.014)", "Mali-G52 MC2", "OpenGL ES 3.2"),
+    ("Redmi12C", "Android OS 13 / API-33 (TP1A.220624.014)", "Mali-G52 MC2", "OpenGL ES 3.2"),
+    ("Oppo CPH2367", "Android OS 13 / API-33 (TP1A.220624.014)", "Mali-G57 MC2", "OpenGL ES 3.2"),
 ]
+
+
+def build_register_ua(dev_tuple, lang: str = "bn", region: str = "BD") -> str:
+    """GarenaMSDK User-Agent for the guest-register/token-grant calls, built
+    from the SAME device tuple the account's payloads will claim. The old
+    static USER_AGENTS list (5 strings) was chosen independently of the login
+    device (7 choices) — so ~83% of accounts registered as one model and
+    logged in as another, a mismatch no real client ever produces."""
+    model, os_str = dev_tuple[0], dev_tuple[1]
+    android_ver = os_str.split(" /")[0].replace("Android OS ", "").strip()
+    return (f"GarenaMSDK/4.0.44({model};Android {android_ver};{lang};{region};"
+            f"app 1.134.21 2019121229;)")
 
 USER_AGENTS = [
     "GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.134.21 2019121229;)",
@@ -342,14 +388,24 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str,
 
 
 def generate_random_name(prefix: str = "HZU") -> str:
-    clean_pfx = (prefix or "HZU").strip().rstrip("_")
+    clean_pfx = (prefix or "").strip().rstrip("_")
     chars = string.ascii_uppercase + string.digits
+    if not clean_pfx:
+        # Empty prefix = natural-looking name. A fixed prefix repeated across
+        # a day's accounts (37x HZU_* on2026-12-14) is a mass-creation marker
+        # that travels in the payload regardless of source IP/region.
+        words = ("shadow", "blaze", "frost", "titan", "nova", "raven",
+                 "storm", "viper", "ember", "falcon", "onyx", "zephyr",
+                 "comet", "drift", "onyx", "pixel")
+        return f"{random.choice(words)}{random.randint(10, 99)}"
     suffix = "".join(random.choices(chars, k=5))
     return f"{clean_pfx}_{suffix}"
 
 
 def generate_password() -> str:
-    return hashlib.sha256((str(uuid.uuid4()) + str(time.time())).encode()).hexdigest().upper()
+    # Human-plausible password. The previous format (sha256 hex,64 uppercase
+    # chars) was a uniform machine marker shared by every account created.
+    return "".join(random.choices(string.ascii_letters + string.digits, k=12))
 
 
 # Side-channel for config fields the5-tuple return doesn't carry —
@@ -601,9 +657,14 @@ class GarenaClient:
         self.session = session or requests.Session()
         self.last_error = ""
 
-    def register_account(self, password: str, gop_url: str, app_version: str, retries: int = 3, status_cb=None) -> Optional[int]:
+    def register_account(self, password: str, gop_url: str, app_version: str, retries: int = 3, status_cb=None,
+                         ua_device=None, lang: str = "bn", region: str = "BD") -> Optional[int]:
         global _LAST_REG_AT, _REG_COOLDOWN_UNTIL
         url = Config.URL_GUEST_REGISTER
+        # UA follows the account's chosen device (see build_register_ua) so the
+        # register call and every later payload claim the same hardware.
+        register_ua = (build_register_ua(ua_device, lang, region)
+                       if ua_device else random.choice(USER_AGENTS))
         body = {
             "app_id": Config.APP_ID,
             "client_type": 2,
@@ -630,7 +691,7 @@ class GarenaClient:
                 "Accept-Encoding": "gzip",
                 "Connection": "Keep-Alive",
                 "Content-Type": "application/json; charset=utf-8",
-                "User-Agent": random.choice(USER_AGENTS),
+                "User-Agent": register_ua,
                 "Authorization": f"Signature {sig}",
             }
             try:
@@ -662,8 +723,11 @@ class GarenaClient:
             time.sleep(0.5 * (att + 1))
         return None
 
-    def grant_token(self, uid: int, password: str, gop_url: str, app_version: str, retries: int = 3) -> Optional[Dict[str, Any]]:
+    def grant_token(self, uid: int, password: str, gop_url: str, app_version: str, retries: int = 3,
+                    ua_device=None, lang: str = "bn", region: str = "BD") -> Optional[Dict[str, Any]]:
         url = Config.URL_TOKEN_GRANT
+        token_ua = (build_register_ua(ua_device, lang, region)
+                    if ua_device else random.choice(USER_AGENTS))
         body = {
             "uid": uid,
             "password": password,
@@ -679,7 +743,7 @@ class GarenaClient:
                 "Accept-Encoding": "gzip",
                 "Connection": "Keep-Alive",
                 "Content-Type": "application/json; charset=utf-8",
-                "User-Agent": random.choice(USER_AGENTS),
+                "User-Agent": token_ua,
             }
             try:
                 resp = self.session.post(url, headers=headers, json=body, verify=False, timeout=10)
@@ -704,8 +768,12 @@ class GarenaClient:
         url = f"{base}/MajorRegister"
         host_hdr = base.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
         field14 = bytes(ord(c) ^ KEYSTREAM[i % 32] for i, c in enumerate(open_id))
-        tag = (prefix or "HZU").strip().rstrip("_")
-        candidates = [name, f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}", f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
+        # Empty prefix (anti-clustering) -> no tag-style candidate.
+        tag = (prefix if prefix is not None else "HZU").strip().rstrip("_")
+        candidates = [name]
+        if tag:
+            candidates.append(f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
+        candidates.append(f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         for cand in candidates:
             fields = {
                 1: cand,
@@ -1066,27 +1134,11 @@ class AccountGenerator:
             try:
                 password = custom_password or generate_password()
 
-                # 1. Guest Registration
-                uid = api.register_account(password, gop_url, app_version, status_cb=callback)
-                if not uid:
-                    if callback and api.last_error:
-                        callback(f"[WARN] {api.last_error}")
-                    if "429" in api.last_error:
-                        break
-                    continue
-
-                # 2. Token Grant
-                tok = api.grant_token(uid, password, gop_url, app_version)
-                if not tok:
-                    if callback and api.last_error:
-                        callback(f"[WARN] {api.last_error}")
-                    continue
-
-                open_id = tok["open_id"]
-                access_token = tok["access_token"]
-                platform = tok.get("platform", 4)
-                client_ip = random.choice(REGIONAL_IPS.get(region.upper(), REGIONAL_IPS["BD"]))
-                device_id = f"Google|{uuid.uuid4()}"
+                # 0. Device chosen FIRST so the register/token-grant
+                # User-Agent and every later payload claim the same hardware
+                # (they used to be picked independently: register UA came
+                # from a5-string list, login device from a7-tuple pool —
+                # most accounts mismatched by construction).
                 if env_profile:
                     # launch env is emulator/tablet -> register with THAT device,
                     # not with a random phone from the mobile pool (Bug B)
@@ -1101,6 +1153,30 @@ class AccountGenerator:
                         "gpu_renderer": dev_tuple[2],
                         "gpu_version": dev_tuple[3],
                     }
+
+                # 1. Guest Registration
+                uid = api.register_account(password, gop_url, app_version, status_cb=callback,
+                                            ua_device=dev_tuple, lang=lang, region=region)
+                if not uid:
+                    if callback and api.last_error:
+                        callback(f"[WARN] {api.last_error}")
+                    if "429" in api.last_error:
+                        break
+                    continue
+
+                # 2. Token Grant
+                tok = api.grant_token(uid, password, gop_url, app_version,
+                                      ua_device=dev_tuple, lang=lang, region=region)
+                if not tok:
+                    if callback and api.last_error:
+                        callback(f"[WARN] {api.last_error}")
+                    continue
+
+                open_id = tok["open_id"]
+                access_token = tok["access_token"]
+                platform = tok.get("platform", 4)
+                client_ip = random.choice(REGIONAL_IPS.get(region.upper(), REGIONAL_IPS["BD"]))
+                device_id = f"Google|{uuid.uuid4()}"
                 _save_device_entry(uid, device_id, client_ip, dev_tuple=dev_tuple,
                                    env=env, profile=dev_prof if env_profile else None)
                 _save_device_entry(open_id, device_id, client_ip, dev_tuple=dev_tuple,
