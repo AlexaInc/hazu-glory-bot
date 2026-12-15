@@ -13,6 +13,7 @@ Output: one JSON line to stdout + appended to home_accounts.json
 """
 import json
 import os
+import socket
 import ssl
 import sys
 import time
