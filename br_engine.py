@@ -38,7 +38,14 @@ from protobuf_decoder.protobuf_decoder import Parser
 from message_ids import MESSAGE_ID_TO_NAME
 from cs_state import (CSMatchStateMachine, build_homer_content,
                       parse_gri_phase, SKILL_HOMER, _join_identity,
-                      _subject_entity)
+                      _subject_entity,
+                      # gun play (ref toolsudp ActiveSession): bodies + gates
+                      build_purchase, build_switch_weapon, build_start_fire,
+                      build_stop_fire, CMD_PURCHASE, CMD_CHANGE_INVENTORY,
+                      CMD_START_FIRE, CMD_STOP_FIRE, CS_BUY_ITEMS, CLIP_SIZE,
+                      FIRE_REACH_DISTANCE, FIRE_INTERVAL_S, FIRE_BURST_TICKS,
+                      PHASE_PREPARE, PHASE_FIGHT, SPAWN_PHASE, ACTIVE,
+                      MAX_POSITION_AGE_S)
 try:
     import JXETeam_pb2 as JXE_XT
     import JXEFF_pb2 as JXE_X
@@ -3690,20 +3697,12 @@ CS_ORBIT_RADIUS = 350.0        # orbit circle radius around the enemy
 CS_ORBIT_SPEED = 3.0           # rad/s (their ORBIT_SPEED)
 
 
-def enemy_chase_target(my_pos, other_players, roster_full, squad_uids,
-                       self_uid, orbit_angle, dt_s):
-    """Nearest known-enemy chase/orbit aim point (REF skilluse.py).
+def nearest_enemy(my_pos, other_players, roster_full, squad_uids, self_uid):
+    """Raw nearest-known-enemy -> (pos_xyz, dist_2d) or None.
 
-    Enemy = a cmd2012/2014 player whose roster uid is known and outside
-    our squad. Unknown-roster sids are SKIPPED, not treated as enemies
-    (their live rule is unknown=enemy because their join parse fills every
-    roster entry; here a roster gap could be a teammate, and chasing a
-    teammate is worse than ignoring an ambiguous contact — documented
-    deviation). Beyond CS_ORBIT_START_DIST returns the enemy position
-    (chase); inside returns a point on the CS_ORBIT_RADIUS circle, angle
-    advanced by CS_ORBIT_SPEED * dt_s. Pure; tested in
-    tests/test_squad_formation.py. Returns (target_xyz, new_angle,
-    orbiting) or None when no known enemy exists.
+    Same selection as enemy_chase_target (roster-known, outside squad,
+    unknown roster skipped — documented deviation from ref). Shared by the
+    chase/orbit aim and the combat fire-reach check. Pure.
     """
     squad = {str(u) for u in (squad_uids or ()) if str(u) != ''}
     if not squad or not my_pos:
@@ -3723,6 +3722,25 @@ def enemy_chase_target(my_pos, other_players, roster_full, squad_uids,
             best = pp
     if best is None:
         return None
+    return best, best_d
+
+
+def enemy_chase_target(my_pos, other_players, roster_full, squad_uids,
+                       self_uid, orbit_angle, dt_s):
+    """Nearest known-enemy chase/orbit aim point (REF skilluse.py).
+
+    Enemy selection is nearest_enemy() (shared with the fire-reach check).
+    Beyond CS_ORBIT_START_DIST returns the enemy position (chase); inside
+    returns a point on the CS_ORBIT_RADIUS circle, angle advanced by
+    CS_ORBIT_SPEED * dt_s. Pure; tested in tests/test_squad_formation.py.
+    Returns (target_xyz, new_angle, orbiting) or None when no known enemy
+    exists.
+    """
+    found = nearest_enemy(my_pos, other_players, roster_full, squad_uids,
+                          self_uid)
+    if found is None:
+        return None
+    best, best_d = found
     if best_d > CS_ORBIT_START_DIST:
         # Far: straight chase (their first-round style closes the distance).
         return (best[0], my_pos[1], best[2]), orbit_angle, False
@@ -3882,6 +3900,8 @@ _CS_MSG_NAMES = frozenset((
     # through these exactly as it did when they were not decoded.
     'UDP_BYEBYE', 'RUDP_KNOCK_DOWN',
     'RUDP_PLAYER_Notify_Enter_PENDING_REVIVE', 'RUDP_NOTIFYREVIVE',
+    # gun play: cmd-111 carries our weapon unique_id (ref on_pickup)
+    'RUDP_PICKUP_INVENTORY',
 ))
 _CS_UDP_CMDS = frozenset(mid for mid, name in MESSAGE_ID_TO_NAME.items() if name in _CS_MSG_NAMES)
 # cmd 16: uncatalogued server frame seen only on the CS path after our join
@@ -4893,7 +4913,13 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                         import random as _rnd
                         _ru = _sync_layouts_from_mask(match_code)[0]
                         _ru_s = ''.join(str(c) for c in _ru)
-                        _r_pkt = _sync_build_packet(0x6B, _ru_s, 2, 248,
+                        # ref ff_udp.gen_msg_key: reliable packets carry a
+                        # msg_key in [90,100) — decode classifies reliable
+                        # as msg_key < MSG_KEY_MID(100). The old 0x6B(107)
+                        # sat in the UNRELIABLE band, so the server decoded
+                        # these so=2 casts as unreliable (skill acks 1/11).
+                        _r_pkt = _sync_build_packet(_rnd.randint(90, 99),
+                                                    _ru_s, 2, 248,
                                                     _rnd.randint(100, 60000), 1,
                                                     content, udp_key_bytes)
                         if transport is not None:
@@ -4906,6 +4932,130 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                 except Exception as e:
                     if DEBUG_TEAM_PACKETS:
                         print_warning(f'[CS-SKILL] {e}')
+
+        async def combat_loop():
+            """Gun play — REF toolsudp ActiveSession.act().
+
+            PREPARE (raw GRI phase 1): buy CS shop items + switch to our
+            weapon once per round. FIGHT: start/stop-fire bursts (cmds
+            104/105) at the nearest known enemy within reach, with the
+            weapon unique_id captured from our cmd-111 pickups. Guns are
+            the damage source — the old build only moved + cast Homer, so
+            outgoing damage was 0 and the server-side guild avg-damage
+            never advanced (user report 2026-12-15). The skill loop is
+            unchanged (self-cast body matches ref ff_match.use_skill).
+            """
+            _bought_round = None
+            _switched_round = None
+            _last_burst = 0.0
+            _ammo = CLIP_SIZE
+            _fires = 0
+            try:
+                _layouts = _sync_layouts_from_mask(match_code)
+                _ru_s = ''.join(str(c) for c in _layouts[0])
+            except Exception:
+                _ru_s = None
+
+            def _send_rel(cmd, body):
+                # Reliable framing mirrors the skill loop's so=2 pair; the
+                # msg_key band is ref gen_msg_key (reliable = 90..99).
+                if transport is None or not _ru_s:
+                    return False
+                try:
+                    pkt = _sync_build_packet(random.randint(90, 99), _ru_s, 2,
+                                             cmd, random.randint(100, 60000), 1,
+                                             body, udp_key_bytes)
+                    transport.sendto(pkt, (rip, port))
+                    return True
+                except Exception:
+                    return False
+
+            while not local_closed:
+                await asyncio.sleep(0.25)
+                try:
+                    if bot_state.is_paused(stat_uid):
+                        continue
+                    st = cs_sm.state
+                    rnd_no = cs_sm.round_no
+                    if st not in (SPAWN_PHASE, ACTIVE):
+                        continue
+                    if rnd_no is None or rnd_no < 1:
+                        continue
+                    now = time.time()
+                    pid = cs_sm.self_full_id
+                    # PREPARE: buy + (re)switch. Gated on the RAW GRI phase,
+                    # not our state — own-state echoes flip state to ACTIVE
+                    # ~0.1s after the buy window opens (transitions show it),
+                    # which would starve a state-gated buy.
+                    if cs_sm.gri_phase == PHASE_PREPARE:
+                        if _bought_round != rnd_no:
+                            ok = True
+                            for item_id, qty in CS_BUY_ITEMS:
+                                ok = _send_rel(CMD_PURCHASE,
+                                               build_purchase(item_id, qty)) and ok
+                            if ok:
+                                _bought_round = rnd_no
+                                if rnd_no <= 2:
+                                    print_info(f'[CS-BUY] #{match_index} '
+                                               f'round={rnd_no} '
+                                               f'items={list(CS_BUY_ITEMS)}')
+                        if (_switched_round != rnd_no
+                                and cs_sm.weapon_unique is not None and pid
+                                and _send_rel(CMD_CHANGE_INVENTORY,
+                                              build_switch_weapon(
+                                                  pid, cs_sm.weapon_unique))):
+                            _switched_round = rnd_no
+                            if rnd_no <= 2:
+                                print_info(f'[CS-SWITCH] #{match_index} '
+                                           f'round={rnd_no} weapon_unique='
+                                           f'{cs_sm.weapon_unique}')
+                    # FIGHT: fire bursts (ref: Action_Interval cadence, reach
+                    # gate, alive gate; start_fire then stop_fire +6 ticks).
+                    if st == ACTIVE and cs_sm.gri_phase in (None, PHASE_FIGHT):
+                        if (now - _last_burst) >= FIRE_INTERVAL_S:
+                            _last_burst = now
+                            if (pid and not cs_sm.self_down
+                                    and cs_sm.weapon_unique is not None
+                                    and move_state.server_pos
+                                    and cs_sm.last_own_state_at is not None
+                                    and (now - cs_sm.last_own_state_at)
+                                    <= MAX_POSITION_AGE_S):
+                                found = nearest_enemy(
+                                    move_state.server_pos,
+                                    move_state.other_players,
+                                    move_state.roster_full,
+                                    squad_uids, bot_uid)
+                                if found is not None:
+                                    _epos, dist = found
+                                    if dist <= FIRE_REACH_DISTANCE:
+                                        tick = int((now - t0) * 1000)
+                                        sent = _send_rel(
+                                            CMD_START_FIRE,
+                                            build_start_fire(
+                                                pid, cs_sm.weapon_unique,
+                                                tick))
+                                        _ammo = max(0, _ammo - 1)
+                                        if _ammo == 0:
+                                            _ammo = CLIP_SIZE
+                                        sent = _send_rel(
+                                            CMD_STOP_FIRE,
+                                            build_stop_fire(
+                                                pid, cs_sm.weapon_unique,
+                                                _ammo,
+                                                tick + FIRE_BURST_TICKS)) and sent
+                                        if sent:
+                                            _fires += 1
+                                            cs_sm.on_fire_sent()
+                                            if _fires <= 4 or _fires % 20 == 0:
+                                                print_info(
+                                                    f'[CS-FIRE] #{match_index} '
+                                                    f'round={rnd_no} '
+                                                    f'dist={int(dist)} '
+                                                    f'ammo={_ammo} '
+                                                    f'fires={_fires}')
+                except Exception as e:
+                    if DEBUG_TEAM_PACKETS:
+                        print_warning(f'[CS-FIRE] {e}')
 
         async def send_startup():
             nonlocal ack_state, thunder_sent, clock_task
@@ -4946,6 +5096,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                     if cs_sm is not None:
                         cs_sm.on_joined()
                         _to_cancel.append(asyncio.create_task(skill_loop()))
+                        _to_cancel.append(asyncio.create_task(combat_loop()))
                     await start_workers()
                 except Exception as e:
                     print_error(f'[MATCH #{match_index}] startup: {e}')

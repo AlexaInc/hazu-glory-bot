@@ -94,6 +94,21 @@ CMD_PLAYER_DEAD = _mid('RUDP_DEAD')                            # 107
 CMD_KNOCK_DOWN = _mid('RUDP_KNOCK_DOWN')                       # 139
 CMD_PENDING_REVIVE = _mid('RUDP_PLAYER_Notify_Enter_PENDING_REVIVE')  # 256
 CMD_NOTIFY_REVIVE = _mid('RUDP_NOTIFYREVIVE')                  # 393
+# Gun play (ref toolsudp ActiveSession / capture "fire 104/105"): the C2S
+# cmds that actually DEAL damage. The old build only moved + cast Homer —
+# skill bodies deal no bullet damage, so guild avg-damage never moved.
+CMD_PICKUP = _mid('RUDP_PICKUP_INVENTORY')                 # 111
+CMD_PURCHASE = _mid('RUDP_PURCHASE_CSITEMS')               # 413
+CMD_CHANGE_INVENTORY = _mid('RUDP_CHANGE_INVENTORY_ON_HAND')  # 108
+CMD_START_FIRE = _mid('RUDP_START_FIRE')                   # 104
+CMD_STOP_FIRE = _mid('RUDP_STOP_FIRE')                     # 105
+# ref toolsudp/config constants (homer_player/config.py + toolsudp.py)
+WEAPON_ITEM_MAX = 200
+CLIP_SIZE = 30
+FIRE_REACH_DISTANCE = 2500.0
+FIRE_INTERVAL_S = 1.0
+FIRE_BURST_TICKS = 6
+CS_BUY_ITEMS = ((25, 1), (33, 2), (305, 2))  # ref config.Buy_Items
 _DEATH_CMDS = frozenset((CMD_PLAYER_DEAD, CMD_KNOCK_DOWN, CMD_PENDING_REVIVE))
 _REVIVE_CMDS = frozenset((CMD_NOTIFY_REVIVE,))
 
@@ -221,6 +236,47 @@ def build_homer_content(skill_id: int, tick: int, x: int, y: int, z: int,
             + _zigzag(tick) + _zigzag(x) + _zigzag(y) + _zigzag(z))
 
 
+def build_purchase(item_id: int, quantity: int = 1) -> bytes:
+    """C2S cmd-413 body — byte-identical to ref tools.build_purchase
+    (plain uleb: field0=0, field2, item, quantity)."""
+    return _uleb(0) + _uleb(2) + _uleb(item_id) + _uleb(quantity)
+
+
+def build_switch_weapon(player_id: int, unique_id: int) -> bytes:
+    """C2S cmd-108 body — ref tools.build_switch_weapon."""
+    return _uleb(player_id) + _uleb(unique_id)
+
+
+def build_start_fire(player_id: int, weapon_unique: int, tick: int,
+                     state: int = 1) -> bytes:
+    """C2S cmd-104 body — ref tools.build_start_fire (4 trailing zeros)."""
+    return (_uleb(player_id) + _uleb(weapon_unique) + _uleb(tick)
+            + _uleb(state) + bytes(4))
+
+
+def build_stop_fire(player_id: int, weapon_unique: int, ammo: int,
+                    tick: int) -> bytes:
+    """C2S cmd-105 body — ref tools.build_stop_fire (4 trailing zeros)."""
+    return (_uleb(player_id) + _uleb(weapon_unique) + _uleb(ammo)
+            + _uleb(tick) + bytes(4))
+
+
+def parse_pickup(content: bytes):
+    """C2S/S2C cmd-111 body -> (player_id, unique_id, item_id) or None.
+
+    ref tools.parse_pickup: three plain ulebs; None on any truncation."""
+    if not content:
+        return None
+    pos = 0
+    vals = []
+    for _ in range(3):
+        v, pos = _read_varint(content, pos)
+        if v is None:
+            return None
+        vals.append(int(v))
+    return vals[0], vals[1], vals[2]
+
+
 def _read_varint(buf: bytes, pos: int):
     r = s = 0
     while pos < len(buf):
@@ -319,6 +375,11 @@ class CSMatchStateMachine:
         self.self_down_events = 0      # own death attributed (ref death gate)
         self.self_revive_events = 0    # own revive attributed (393 / round change)
         self.last_own_state_at: Optional[float] = None
+        # gun-play bookkeeping (ref toolsudp ActiveSession)
+        self.gri_phase: Optional[int] = None   # raw GRI: 1 prepare/3 fight/5 end
+        self.weapon_unique: Optional[int] = None  # first own weapon pickup <=200
+        self.own_pickups = 0
+        self.fire_bursts = 0
         # death-gate bookkeeping (reference cs_homer_lifecycle CSHomerLife)
         self.death_gate = _death_gate_default() if death_gate is None else bool(death_gate)
         self.self_down = False
@@ -402,6 +463,27 @@ class CSMatchStateMachine:
                         self.self_full_id = int(full)
             except Exception:
                 pass
+            return
+        if cmd == CMD_PICKUP:
+            # ref ActiveSession.on_pickup: track OUR weapon instance so the
+            # combat loop can fire with it. Item ids <= WEAPON_ITEM_MAX are
+            # weapons (ref); everything else is logged for id-structure
+            # evidence (first 6 own pickups).
+            try:
+                parsed = parse_pickup(content)
+            except Exception:
+                parsed = None
+            if parsed is not None:
+                pid, unique_id, item_id = parsed
+                if self.self_full_id is not None and pid == self.self_full_id:
+                    self.own_pickups += 1
+                    if item_id <= WEAPON_ITEM_MAX and self.weapon_unique is None:
+                        self.weapon_unique = int(unique_id)
+                        self._log(f'[CS] {self.account_id}: weapon unique='
+                                  f'{unique_id} item={item_id} (pickup)')
+                    elif self.own_pickups <= 6:
+                        self._log(f'[CS] {self.account_id}: pickup unique='
+                                  f'{unique_id} item={item_id}')
             return
         if cmd in _DEATH_CMDS or cmd in _REVIVE_CMDS:
             # Reference CSHomerLife: a death/revive frame whose leading
@@ -554,6 +636,7 @@ class CSMatchStateMachine:
         always re-enters the spawn phase.
         """
         now = now if now is not None else time.time()
+        self.gri_phase = int(phase)
         if round_no is not None and round_no > 0 and round_no != self.round_no:
             # numbered round change: re-arm for the new round
             self.round_no = int(round_no)
@@ -649,6 +732,10 @@ class CSMatchStateMachine:
         """Called by the wire layer after the248 request actually goes out."""
         self._pending_since = now if now is not None else time.time()
 
+    def on_fire_sent(self, now: Optional[float] = None) -> None:
+        """Called by the combat loop after a start+stop fire burst goes out."""
+        self.fire_bursts += 1
+
     # ------------------------------------------------------------------ #
     def summary(self) -> Dict[str, Any]:
         return {
@@ -664,5 +751,9 @@ class CSMatchStateMachine:
             'self_down_events': self.self_down_events,
             'self_revive_events': self.self_revive_events,
             'death_gate': self.death_gate,
+            'gri_phase': self.gri_phase,
+            'weapon_unique': self.weapon_unique,
+            'own_pickups': self.own_pickups,
+            'fire_bursts': self.fire_bursts,
             'transitions': [(round(t - self._t0, 1), a, b, w) for t, a, b, w in self.transitions],
         }
