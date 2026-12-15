@@ -5,6 +5,7 @@ Integrated from Guest Generator reference for JXE Web System.
 Default: 4 accounts, JXE prefix, Non-Active mode.
 """
 
+import base64
 import hmac
 import hashlib
 import re
@@ -540,6 +541,21 @@ def build_login_and_data_payloads(
         client_ip = random.choice(ip_pool)
 
     major_login = dict(_REAL_CLIENT_PROFILE)
+    # field57 = device-identifier hash. It shipped as ONE static value shared
+    # by every account ever created from this codebase (380+ accounts) — a
+    # fleet-level fingerprint the risk engine can key on. Derive it per
+    # account from the account's own device_id (stable across logins of the
+    # same account, unique across accounts — what a real device looks like).
+    major_login[57] = hashlib.md5(str(device_id).encode()).hexdigest()
+    # Install-directory token (fields 74/77): Android gives every install a
+    # random dir suffix; the shipped capture's suffix was shared by every
+    # account. Derive a per-account dir token (pkg/base.apk shape kept).
+    _dir_tok = base64.urlsafe_b64encode(
+        hashlib.md5((str(device_id) + ":dir").encode()).digest()
+    ).decode().rstrip("=")[:22]
+    for _k in (74, 77):
+        major_login[_k] = str(major_login[_k]).replace(
+            "-cXks8_q21Wm61sLpm1Mwkw==", f"-{_dir_tok}==")
     area_city, area_state = random.choice(REGIONAL_AREAS.get(reg_upper, REGIONAL_AREAS["BD"]))
     major_login[90] = area_city
     major_login[91] = area_state
@@ -1221,7 +1237,7 @@ class AccountGenerator:
 
                 # 4. MajorLogin
                 res_json = None
-                for _login_att in range(3):
+                for _login_att in range(12):
                     mp, lp = build_login_and_data_payloads(
                         access_token, open_id, platform, game_version, lang, region, client_ip, device_id=device_id, device_profile=dev_prof
                     )
@@ -1230,7 +1246,11 @@ class AccountGenerator:
                         major_payload = mp
                         login_payload = lp
                         break
-                    time.sleep(0.01)
+                    # loginbp can answer 404 account_not_found for a short
+                    # window after the SSO grant succeeded (game-side
+                    # materialization lag — observed repeatedly 2026-12-15).
+                    # Back off and re-ask instead of discarding the account.
+                    time.sleep(3.0)
 
                 if not res_json:
                     if callback and api.last_error:
