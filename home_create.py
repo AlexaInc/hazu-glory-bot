@@ -19,7 +19,13 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from guest_generator import AccountGenerator  # noqa: E402
+try:
+    from guest_generator import AccountGenerator  # noqa: E402
+except ModuleNotFoundError as exc:
+    print(f"missing dependency: {exc.name}\n"
+          "run:  pip install -r requirements.txt\n"
+          "then rerun:  python home_create.py", flush=True)
+    raise SystemExit(4)
 
 REGION = os.environ.get("HOME_REGION", "NA")
 
@@ -46,7 +52,7 @@ def check(game_id: str) -> str:
 
 
 def main() -> int:
-    print(f"creating1 account (region={REGION}) from {os.uname().nodename} ...",
+    print(f"creating1 account (region={REGION}) from {socket.gethostname()} ...",
           flush=True)
     batch = AccountGenerator.generate_batch(
         count=1, region=REGION, prefix="",
