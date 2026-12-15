@@ -15,6 +15,7 @@ from cs_state import (  # noqa: E402
     CMD_PURCHASE, CMD_CHANGE_INVENTORY, PHASE_PREPARE, PHASE_FIGHT,
     build_purchase, build_switch_weapon, build_start_fire, build_stop_fire,
     parse_pickup, WEAPON_ITEM_MAX, CLIP_SIZE, CS_BUY_ITEMS,
+    build_homer_cast_body, _crc16_ccitt,
 )
 from br_engine import nearest_enemy, enemy_chase_target  # noqa: E402
 
@@ -155,9 +156,10 @@ def test_nearest_enemy_picks_closest_known_outsider():
     me, others, roster, squad = _world()
     got = nearest_enemy(me, others, roster, squad, '10')
     assert got is not None
-    pos, dist = got
+    pos, dist, sid = got
     assert pos == (1400.0, 50.0, 2000.0)
     assert abs(dist - 400.0) < 1e-6
+    assert sid == 's2'
 
 
 def test_nearest_enemy_none_cases():
@@ -193,6 +195,74 @@ def test_enemy_chase_target_behavior_unchanged():
     assert abs(d - CS_ORBIT_RADIUS) < 1e-6
     # no enemies -> None (same as before the refactor)
     assert enemy_chase_target(me, {}, roster, squad, '10', 0.0, 0.0) is None
+
+
+# --------------------------------------------------------------------- #
+# Homer cast body (deep-dive 2026-12-15): enemy-aimed + target fid + crc16
+
+def _pv(v):
+    """Independent plain uleb (ref put_varint) for cross-checking."""
+    out = bytearray()
+    v = int(v)
+    while v >= 0x80:
+        out.append((v & 0x7F) | 0x80)
+        v >>= 7
+    out.append(v & 0x7F)
+    return bytes(out)
+
+
+def test_crc16_ccitt_standard_vector():
+    # CRC-16/AUG-CCITT (CCITT-FALSE): "123456789" -> 0x29B1
+    assert _crc16_ccitt(b'123456789') == 0x29B1
+
+
+def test_cast_body_matches_independent_builder():
+    pid, skill, ax, ay, az, tid = 0x1234567, 5506, 1400, 50, 2000, 0x01000022
+    pre = (_pv(pid) + _pv(skill) + _pv(ax) + _pv(ay) + _pv(az)
+           + b'\x00' * 6 + _pv(tid))
+    expected = pre + _crc16_ccitt(pre).to_bytes(2, 'big')
+    got = build_homer_cast_body(pid, skill, ax, ay, az, tid)
+    assert got == expected
+    # layout landmarks: pid head, skill 5506 = 822b, 6 zero bytes, 2-byte crc
+    assert got[:4] == bytes.fromhex('e78a8d09')   # pid
+    assert got[4:6] == bytes.fromhex('822b')      # skill 5506
+    # aim ulebs: x=2B, y=1, z=2 bytes -> 6-byte zero pad starts at 11
+    assert got[11:17] == bytes(6)
+    assert _crc16_ccitt(got[:-2]) == int.from_bytes(got[-2:], 'big')
+
+
+def test_cast_body_is_not_the_dropped_css3_body():
+    # the old self-cast body (skill-first + zigzag) must differ — that is
+    # exactly the layout the server silently drops.
+    from cs_state import build_homer_content
+    old = build_homer_content(5506, 123456, 1400, 50, 2000)
+    new = build_homer_cast_body(0x1234567, 5506, 1400, 50, 2000, 0)
+    assert old != new
+    # css3 body starts with the skill uleb; the cast body starts with pid
+    assert old[:2] == bytes.fromhex('822b')
+    assert new[:4] == bytes.fromhex('e78a8d09')
+    # cast body always ends with its 2-byte crc trailer
+    assert _crc16_ccitt(new[:-2]) == int.from_bytes(new[-2:], 'big')
+
+
+def test_join_broadcast_stores_enemy_fid_map():
+    from cs_state import _join_identity
+    sm = CSMatchStateMachine(account_id='123', now=1000.0)
+    # craft a cmd101 body the join parser accepts:
+    # uid, samo_id (skipped), full entity, zigzag name len, name
+    from cs_state import _uleb, _zigzag
+    body = (_uleb(456) + _uleb(7) + _uleb(0x01000022)
+            + _zigzag(5) + b'ENEMY')
+    assert _join_identity(body) == (456, 0x01000022)
+    sm.on_frame(101, body, now=1001.0)
+    assert sm.player_full_by_uid.get('456') == 0x01000022
+    assert sm.summary()['known_fids'] == 1
+    # our own join also sets self_full_id
+    body2 = (_uleb(123) + _uleb(7) + _uleb(0x01000005)
+             + _zigzag(4) + b'SELF')
+    sm.on_frame(101, body2, now=1002.0)
+    assert sm.self_full_id == 0x01000005
+    assert sm.player_full_by_uid.get('123') == 0x01000005
 
 
 if __name__ == '__main__':

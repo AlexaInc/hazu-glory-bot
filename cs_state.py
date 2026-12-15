@@ -236,6 +236,48 @@ def build_homer_content(skill_id: int, tick: int, x: int, y: int, z: int,
             + _zigzag(tick) + _zigzag(x) + _zigzag(y) + _zigzag(z))
 
 
+def _crc16_ccitt(data: bytes) -> int:
+    """CRC-16/AUG-CCITT: init 0xFFFF, poly 0x1021, no final xor, MSB-first.
+    Trailer algorithm of the working Homer cast body (ref ff_udp)."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) if (crc & 0x8000) else (crc << 1)
+            crc &= 0xFFFF
+    return crc
+
+
+def build_homer_cast_body(player_id: int, skill_id: int, x: int, y: int,
+                          z: int, target_id: int) -> bytes:
+    """C2S cmd-248 Homer cast body — byte-for-byte the layout the reference
+    fires in real matches (ff_udp.build_cs_homer_cast_body, ported from
+    skilluse.py HomorSkill.build_packet_body):
+
+        uleb(player_id) + uleb(skill_id)
+        + uleb(aim_x) + uleb(aim_y) + uleb(aim_z)  (raw varints, no zigzag)
+        + 3 x sint16(0)                             (6 zero bytes)
+        + uleb(target_id)                           (enemy full fid)
+        + crc16_ccitt(body) big-endian              (2-byte trailer)
+
+    The server silently drops the old css3-style body (uleb skill +
+    uleb target + zigzag tick/xyz, build_homer_content) — deep-dive
+    2026-12-15: our skill acks were 1/11 with that body, and a correct
+    cast is what deals the 25-damage skill hit to one enemy. aim and
+    target MUST be the enemy's position and full entity id.
+    """
+    o = bytearray()
+    o += _uleb(int(player_id) & 0xFFFFFFFFFFFFFFFF)
+    o += _uleb(int(skill_id) & 0xFFFFFFFFFFFFFFFF)
+    o += _uleb(int(x) & 0xFFFFFFFFFFFFFFFF)
+    o += _uleb(int(y) & 0xFFFFFFFFFFFFFFFF)
+    o += _uleb(int(z) & 0xFFFFFFFFFFFFFFFF)
+    o += b"\x00" * 6
+    o += _uleb(int(target_id) & 0xFFFFFFFFFFFFFFFF)
+    o += _crc16_ccitt(bytes(o)).to_bytes(2, "big")
+    return bytes(o)
+
+
 def build_purchase(item_id: int, quantity: int = 1) -> bytes:
     """C2S cmd-413 body — byte-identical to ref tools.build_purchase
     (plain uleb: field0=0, field2, item, quantity)."""
@@ -380,6 +422,9 @@ class CSMatchStateMachine:
         self.weapon_unique: Optional[int] = None  # first own weapon pickup <=200
         self.own_pickups = 0
         self.fire_bursts = 0
+        # uid -> full entity id for EVERY join broadcast (enemy fid for the
+        # skill cast body's target field; ref skilluse rec["fid"]).
+        self.player_full_by_uid: Dict[str, int] = {}
         # death-gate bookkeeping (reference cs_homer_lifecycle CSHomerLife)
         self.death_gate = _death_gate_default() if death_gate is None else bool(death_gate)
         self.self_down = False
@@ -459,6 +504,7 @@ class CSMatchStateMachine:
                 ident = _join_identity(content)
                 if ident is not None:
                     uid, full = ident
+                    self.player_full_by_uid[str(uid)] = int(full)
                     if str(uid) == self.account_id:
                         self.self_full_id = int(full)
             except Exception:
@@ -754,6 +800,7 @@ class CSMatchStateMachine:
             'gri_phase': self.gri_phase,
             'weapon_unique': self.weapon_unique,
             'own_pickups': self.own_pickups,
+            'known_fids': len(self.player_full_by_uid),
             'fire_bursts': self.fire_bursts,
             'transitions': [(round(t - self._t0, 1), a, b, w) for t, a, b, w in self.transitions],
         }

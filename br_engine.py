@@ -37,6 +37,7 @@ from Crypto.Util.Padding import pad
 from protobuf_decoder.protobuf_decoder import Parser
 from message_ids import MESSAGE_ID_TO_NAME
 from cs_state import (CSMatchStateMachine, build_homer_content,
+                      build_homer_cast_body,
                       parse_gri_phase, SKILL_HOMER, _join_identity,
                       _subject_entity,
                       # gun play (ref toolsudp ActiveSession): bodies + gates
@@ -3698,17 +3699,20 @@ CS_ORBIT_SPEED = 3.0           # rad/s (their ORBIT_SPEED)
 
 
 def nearest_enemy(my_pos, other_players, roster_full, squad_uids, self_uid):
-    """Raw nearest-known-enemy -> (pos_xyz, dist_2d) or None.
+    """Raw nearest-known-enemy -> (pos_xyz, dist_2d, sid) or None.
 
     Same selection as enemy_chase_target (roster-known, outside squad,
     unknown roster skipped — documented deviation from ref). Shared by the
-    chase/orbit aim and the combat fire-reach check. Pure.
+    chase/orbit aim, the combat fire-reach check, and the skill cast's
+    enemy aim/target (sid carries the roster lookup for the enemy's full
+    entity id). Pure.
     """
     squad = {str(u) for u in (squad_uids or ()) if str(u) != ''}
     if not squad or not my_pos:
         return None
     best = None
     best_d = None
+    best_sid = None
     for sid, pv in (other_players or {}).items():
         pu = (roster_full or {}).get(sid)
         if not pu or pu in squad or pu == str(self_uid or ''):
@@ -3720,9 +3724,10 @@ def nearest_enemy(my_pos, other_players, roster_full, squad_uids, self_uid):
         if best_d is None or d < best_d:
             best_d = d
             best = pp
+            best_sid = sid
     if best is None:
         return None
-    return best, best_d
+    return best, best_d, best_sid
 
 
 def enemy_chase_target(my_pos, other_players, roster_full, squad_uids,
@@ -3740,7 +3745,7 @@ def enemy_chase_target(my_pos, other_players, roster_full, squad_uids,
                           self_uid)
     if found is None:
         return None
-    best, best_d = found
+    best, best_d, _sid = found
     if best_d > CS_ORBIT_START_DIST:
         # Far: straight chase (their first-round style closes the distance).
         return (best[0], my_pos[1], best[2]), orbit_angle, False
@@ -4874,33 +4879,56 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                     print_success(f'[AFK] Worker #{match_index}')
 
         async def skill_loop():
-            """CS active-skill worker: burst cadence + server-verified gates
-            (cs_state.maybe_activate) -> C2S cmd-248 on the reliable stream."""
+            """CS active-skill worker — deep-dive 2026-12-15 (user: a
+            correctly-used skill hits ONE enemy for 25).
+
+            The ref's live cast (skilluse.movement_loop -> HomorSkill) aims
+            at the NEAREST ENEMY and targets its full entity id in the
+            crc16 cast body (ff_udp.build_cs_homer_cast_body). The old
+            self-aimed homer_source body (target=0, own pos) is the css3
+            layout the ref says the SERVER SILENTLY DROPS — our field acks
+            were 1/11 with it. Enemy + pid required BEFORE maybe_activate
+            so a skipped cast never consumes the single-flight slot."""
             nonlocal c2s_order
+            _last_noenemy = 0.0
             while not local_closed:
                 await asyncio.sleep(0.5)
                 try:
                     if bot_state.is_paused(stat_uid):
                         continue
-                    d = cs_sm.maybe_activate()
-                    if not d.activate:
-                        continue
                     own = move_state.server_pos
                     if not own or len(own) < 3:
                         continue
-                    x, y, z = int(own[0]), int(own[1]), int(own[2])
-                    tick = int((time.time() - t0) * 1000)
-                    content = build_homer_content(SKILL_HOMER, tick, x, y, z)
+                    pid = cs_sm.self_full_id
+                    if pid is None:
+                        continue
+                    found = nearest_enemy(own, move_state.other_players,
+                                          move_state.roster_full,
+                                          squad_uids, bot_uid)
+                    if found is None:
+                        if time.time() - _last_noenemy > 15.0:
+                            _last_noenemy = time.time()
+                            print_info(f'[CS-SKILL] #{match_index} no ENEMY '
+                                       f'target yet (skill skipped)')
+                        continue
+                    epos, edist, esid = found
+                    euid = str((move_state.roster_full or {}).get(esid) or '')
+                    efid = cs_sm.player_full_by_uid.get(euid) if euid else None
+                    if efid is None:
+                        # ref skilluse fallback: fid guess from short id
+                        efid = (int(esid) & 0xFF) | 0x01000000
+                    d = cs_sm.maybe_activate()
+                    if not d.activate:
+                        continue
+                    x, y, z = int(epos[0]), int(epos[1]), int(epos[2])
+                    content = build_homer_cast_body(pid, SKILL_HOMER,
+                                                    x, y, z, efid)
                     # Reference cast sequence (skilluse.py): four frames,
                     # msg_key 0x6B, so=0 (unreliable), oid=None, same body:
                     #   1412, 1414, 248 (CMD_USE_ACTIVE_SKILL), 250.
-                    # PLUS the transport the server actually accepts:
-                    # ff_match.use_skill sends the same homer body ONLY as
-                    # a RELIABLE cmd248 (so=2, random oid100..60000) —
-                    # ref br_engine._send_homer_skill_packets does the
-                    # quad + reliable pair. pid-first so=0 bodies are
-                    # server-dropped (ff_udp.py:1620 / game.py:586);
-                    # field run16:42 saw42 so=0 casts and0 acks.
+                    # PLUS a reliable cmd248 copy (so=2) for ack visibility —
+                    # server echoes cmd248 only when the cast is accepted
+                    # (skilluse.mark_accepted).
                     nr = _sync_layouts_from_mask(match_code)[1]
                     nr_s = ''.join(str(c) for c in nr)
                     for _sk_cmd in (1412, 1414, 248, 250):
@@ -4916,8 +4944,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                         # ref ff_udp.gen_msg_key: reliable packets carry a
                         # msg_key in [90,100) — decode classifies reliable
                         # as msg_key < MSG_KEY_MID(100). The old 0x6B(107)
-                        # sat in the UNRELIABLE band, so the server decoded
-                        # these so=2 casts as unreliable (skill acks 1/11).
+                        # sat in the UNRELIABLE band (skill acks 1/11).
                         _r_pkt = _sync_build_packet(_rnd.randint(90, 99),
                                                     _ru_s, 2, 248,
                                                     _rnd.randint(100, 60000), 1,
@@ -4928,7 +4955,10 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                         pass
                     cs_sm.on_request_sent()
                     print_info(f'[CS-SKILL] #{match_index} round={d.round_no} '
-                               f'pos=({x},{y},{z}) seq=1412/1414/248/250+r248')
+                               f'target_fid=0x{int(efid):08X} sid={esid} '
+                               f'dist={int(edist)} aim=({x},{y},{z}) '
+                               f'body={content[:12].hex()} '
+                               f'seq=1412/1414/248/250+r248')
                 except Exception as e:
                     if DEBUG_TEAM_PACKETS:
                         print_warning(f'[CS-SKILL] {e}')
@@ -5026,7 +5056,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                                     move_state.roster_full,
                                     squad_uids, bot_uid)
                                 if found is not None:
-                                    _epos, dist = found
+                                    _epos, dist, _esid = found
                                     if dist <= FIRE_REACH_DISTANCE:
                                         tick = int((now - t0) * 1000)
                                         sent = _send_rel(
