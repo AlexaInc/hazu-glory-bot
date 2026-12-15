@@ -459,9 +459,13 @@ def _gen_encode_open_id(open_id):
     ks = [48, 48, 48, 50, 48, 49, 55, 48, 48, 48, 48, 48, 50, 48, 49, 55, 48, 48, 48, 48, 48, 50, 48, 49, 55, 48, 48, 48, 48, 48, 50, 48]
     return ''.join((chr(ord(c) ^ ks[i % len(ks)]) for i, c in enumerate(open_id))).encode('latin1')
 
-def _gen_majreg(nick, access_tok, open_id, pwd, host, ob):
+def _gen_majreg(nick, access_tok, open_id, pwd, host, ob, device_id=None):
     Url = f'https://{host}/MajorRegister'
-    fields = {1: nick, 2: access_tok, 3: open_id, 5: 102000007, 6: 4, 7: 1, 13: 1, 14: _gen_encode_open_id(open_id), 15: 'hi', 16: 2, 20: GEN_GameVer, 21: 1, 22: GEN_GgreBlob}
+    # field15 must be the REGION CODE (server-enforced since 2026-12-15
+    # ~07:52; language here left accounts unbound -> MajorLogin 404
+    # account_not_found). field16=1 and field19=device_id complete the
+    # known-good OB55 register set. GEN flow is BD-pinned (veraddr region=BD).
+    fields = {1: nick, 2: access_tok, 3: open_id, 5: 102000007, 6: 4, 7: 1, 13: 1, 14: _gen_encode_open_id(open_id), 15: 'BD', 16: 1, 19: device_id or ('Google|' + uuid.uuid4().hex), 20: GEN_GameVer, 21: 1, 22: GEN_GgreBlob}
     body = b''
     for k, v in fields.items():
         if isinstance(v, int):

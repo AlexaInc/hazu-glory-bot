@@ -440,7 +440,13 @@ def fetch_version_config(region: str = "BD", session: Optional[requests.Session]
     if reg in _VERSION_CONFIG_CACHE:
         return _VERSION_CONFIG_CACHE[reg]
 
-    app_version = "2.133.1" if reg == "IND" else "1.134.1"
+    # The `version=` we ask as determines the remote_version the server
+    # echoes back, and that value becomes client_version in MajorLogin/
+    # MajorRegister payloads. Asking as the retired 1.134.1 line after the
+    # server rolled back to 1.132.x yields clients the server no longer
+    # accepts (MajorLogin -> account_not_found since 2026-12-15 ~07:52).
+    # Always claim the real current APK version (OFFICIAL_VERSION_NAME).
+    app_version = "2.133.1" if reg == "IND" else OFFICIAL_VERSION_NAME
     s = session or requests.Session()
     _ps_pkg = "com.dts.freefiremax" if reg == "IND" else "com.dts.freefireth"
     try:
@@ -450,7 +456,7 @@ def fetch_version_config(region: str = "BD", session: Optional[requests.Session]
             matches = re.findall(r'\[\[\["(\d+\.\d+\.\d+)"\]\]', ps.text)
             if matches:
                 best = max(matches, key=lambda v: tuple(int(x) for x in v.split(".")))
-                if tuple(int(x) for x in best.split(".")) >= (1, 134, 1):
+                if tuple(int(x) for x in best.split(".")) >= (1, 132, 1):
                     app_version = best
     except Exception:
         pass
@@ -804,7 +810,7 @@ class GarenaClient:
             time.sleep(0.3 * (att + 1))
         return None
 
-    def major_register(self, release_v: str, access_token: str, open_id: str, name: str, game_version: str, login_url: str, lang: str = "en", prefix: str = "HZU") -> Optional[str]:
+    def major_register(self, release_v: str, access_token: str, open_id: str, name: str, game_version: str, login_url: str, region: str = "BD", device_id: Optional[str] = None, lang: str = "en", prefix: str = "HZU") -> Optional[str]:
         base = login_url.rstrip("/")
         url = f"{base}/MajorRegister"
         host_hdr = base.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
@@ -816,6 +822,11 @@ class GarenaClient:
             candidates.append(f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         candidates.append(f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         for cand in candidates:
+            # Field contract (OB55 client / live-server enforced since
+            # 2026-12-15 ~07:52): field15 must be the REGION CODE — sending
+            # the language here left accounts unbound and every subsequent
+            # MajorLogin answered 404 account_not_found. field16=1 and
+            # field19=device_id are part of the same known-good register set.
             fields = {
                 1: cand,
                 2: access_token,
@@ -825,8 +836,9 @@ class GarenaClient:
                 7: 1,
                 13: 1,
                 14: field14,
-                15: lang,
-                16: 2,
+                15: str(region).upper(),
+                16: 1,
+                19: device_id or ("Google|" + str(uuid.uuid4())),
                 20: game_version,
                 21: 1,
                 22: FIELD_22,
@@ -1234,7 +1246,7 @@ class AccountGenerator:
                 )
 
                 nick = generate_random_name(prefix)
-                mreg_nick = api.major_register(release_v, access_token, open_id, nick, game_version, login_url, lang, prefix=prefix)
+                mreg_nick = api.major_register(release_v, access_token, open_id, nick, game_version, login_url, region, device_id, lang, prefix=prefix)
                 if not mreg_nick:
                     if callback and api.last_error:
                         callback(f"[WARN] {api.last_error}")
