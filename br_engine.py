@@ -136,19 +136,24 @@ BR_MAP_ID = 1
 # ---------------------------------------------------------------
 MATCH_MODES = {
     'BR_RANKED': {'mode_id': 1, 'match_mode': 1, 'cs_flag': 0, 'label': 'BR Ranked'},
-    # ROOT-CAUSE FIX (2026-12-15, user-proven on phone): CS Ranked used to
-    # send (game_mode=1, match_mode=2) — that pair is the BR RANKED
-    # assignment (ref br_rank_startup: "BR RANK requested: game_mode=1
-    # match_mode=2"), so every CS squad silently queued BR Ranked: the
-    # panel showed CS, the profile overview gained BR rank, CS rounds
-    # never ran. The proven CS contract (ref skilluse.br_create_squad_pkt,
-    # the live "Squad CS Bot") is game_mode 15 / match_mode 1; the
-    # ranked-CS flag (match_mode 6) rides the found-frame assignment into
-    # the UDP join, which is already frame-driven (cs_gm/cs_mm).
-    'CS_RANKED': {'mode_id': 15, 'match_mode': 1, 'cs_flag': 1, 'label': 'CS Ranked'},
-    # Same proven CS queue values as CS_RANKED; kept as its own entry for
-    # the UI label. cs_flag=1 -> CS join + Homer paths only; mode_id 15 is
-    # never BR's game_mode 1, so no BR fallback is possible.
+    # CS_RANKED queue — two-stage root cause, both user-proven on phone
+    # (2026-12-15): (1) it first sent (game_mode=1, match_mode=2), the BR
+    # RANKED assignment (ref br_rank_startup: "BR RANK requested:
+    # game_mode=1 match_mode=2") — squads silently queued BR, profile BR
+    # rank climbed, CS rounds never ran. Fixed to game_mode 15. (2) 15/1
+    # then played CASUAL Clash Squad (user: "played clash squad casual,
+    # friend list shows online, not in-match") — match_mode 1 is the
+    # casual CS queue (ref skilluse.br_create_squad_pkt f3=15 f9=1
+    # f13=1). CS RANK = game_mode 15 + match_mode 6 (ref homer_player
+    # _CS_RANK_MODE = 6 "ranked match mode (CS RANK)"; CS-RANK join body
+    # "GameMode 15 + ranked MatchMode6"). The server echoes the request
+    # into the found-frame assignment ((1,2)->mm2, (15,1)->mm1), so the
+    # queue request must carry 15/6; the UDP join is frame-driven and
+    # sends the assigned match_mode (6) automatically.
+    'CS_RANKED': {'mode_id': 15, 'match_mode': 6, 'cs_flag': 1, 'label': 'CS Ranked'},
+    # Casual Clash Squad queue (15/1 — ref skilluse.br_create_squad_pkt).
+    # cs_flag=1 -> CS join + Homer paths only; mode_id 15 is never BR's
+    # game_mode 1, so no BR fallback is possible.
     'CS_NORMAL': {'mode_id': 15, 'match_mode': 1, 'cs_flag': 1, 'label': 'Normal Clash Squad'},
 }
 DEFAULT_MODE = 'BR_RANKED'
@@ -1752,7 +1757,8 @@ def _sq_prefix(base, region='BD'):
 OB55_MAP_RESOURCES = [{1: 3, 2: 394}, {1: 4, 2: 391}, {1: 5, 2: 192}, {1: 29, 2: 204}, {1: 22, 2: 120}, {1: 14, 2: 175}, {1: 21}]
 
 def create_team(key, iv, region='BD', game_version='1.132.21', mode=1, match_mode=1):
-    # mode/match_mode come from MATCH_MODES (BR_RANKED: 1/1, CS_RANKED: 15/1);
+    # mode/match_mode come from MATCH_MODES (BR_RANKED: 1/1,
+    # CS_RANKED: 15/6 ranked, CS_NORMAL: 15/1 casual);
     # field9 mirrors match_mode exactly like the ref builders (skilluse
     # br_create_squad_pkt field9=1 with match_mode1; ref BR create field9=2).
     region = str(region).upper() if region else 'BD'

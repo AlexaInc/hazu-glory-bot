@@ -51,9 +51,9 @@ def test_catalogues():
     check("BR ids are (1,1,0)", A.MATCH_MODES["BR_RANKED"]["mode_id"] == 1
           and A.MATCH_MODES["BR_RANKED"]["match_mode"] == 1
           and A.MATCH_MODES["BR_RANKED"]["cs_flag"] == 0)
-    check("CS ids are (15,1,1) — ref CS contract (never BR-rank 1/2)",
+    check("CS_RANKED ids are (15,6,1) — ranked CS (ref _CS_RANK_MODE=6)",
           A.MATCH_MODES["CS_RANKED"]["mode_id"] == 15
-          and A.MATCH_MODES["CS_RANKED"]["match_mode"] == 1
+          and A.MATCH_MODES["CS_RANKED"]["match_mode"] == 6
           and A.MATCH_MODES["CS_RANKED"]["cs_flag"] == 1)
     check("CS_NORMAL ids are (15,1,1)", A.MATCH_MODES["CS_NORMAL"]["mode_id"] == 15
           and A.MATCH_MODES["CS_NORMAL"]["match_mode"] == 1
@@ -63,9 +63,9 @@ def test_catalogues():
           and A.MATCH_MODES["CS_NORMAL"]["label"] == "Normal Clash Squad")
     tuples = {(v["mode_id"], v["match_mode"], v["cs_flag"])
               for v in A.MATCH_MODES.values()}
-    check("BR tuple (1,1,0) unique; both CS modes share ref tuple (15,1,1)",
-          len(tuples) == 2
-          and (1, 1, 0) in tuples and (15, 1, 1) in tuples,
+    check("three distinct tuples: BR (1,1,0), CSN (15,1,1), CSR (15,6,1)",
+          len(tuples) == 3
+          and {(1, 1, 0), (15, 1, 1), (15, 6, 1)} <= tuples,
           str(tuples))
     check("default mode is BR_RANKED", A.DEFAULT_MODE == "BR_RANKED" == E.DEFAULT_MODE)
     check("environments are mobile/tablet/emulator",
@@ -107,12 +107,12 @@ def test_packets():
     check("create_team CS_NORMAL differs from BR", csn_pkt != br_pkt)
     check("create_team CS_RANKED differs from BR (BR-lie regression)",
           cs_pkt != br_pkt)
-    check("both CS entries share the ref CS wire bytes (15/1)",
-          csn_pkt == cs_pkt)
+    check("create_team CS_NORMAL differs from CS_RANKED (casual vs ranked)",
+          csn_pkt != cs_pkt)
     check("join_match CS_NORMAL/CS_RANKED differ from BR",
           csn_join != br_join and cs_join != br_join)
-    check("join_match CS_NORMAL == CS_RANKED (same proven CS queue)",
-          csn_join == cs_join)
+    check("join_match CS_NORMAL differs from CS_RANKED",
+          csn_join != cs_join)
     check("engine mode_ids CS_NORMAL == (15,1,1)", E.mode_ids("CS_NORMAL") == (15, 1, 1))
     check("CS_NORMAL mode_id is never BR_MODE_ID",
           E.MATCH_MODES["CS_NORMAL"]["mode_id"] != E.BR_MODE_ID)

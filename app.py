@@ -163,14 +163,15 @@ DEFAULT_REGION = "SG"
 # HAZU MATCH MODES
 #   mode_id  -> team-create "mode" field
 #   match_mode -> team-create "match_mode" / start-match fields
-#   cs_flag  -> Clash Squad marker (ranked CS uses 1 in the match-start block)
+#   cs_flag  -> Clash Squad marker (CS join + Homer branch)
 # ---------------------------------------------------------------
 MATCH_MODES = {
     "BR_RANKED": {"label": "BR Ranked", "short": "BR", "mode_id": 1, "match_mode": 1, "cs_flag": 0},
-    # CS Ranked queues the Clash Squad game mode (15/1 — ref skilluse
-    # br_create_squad_pkt). The old (1,2) pair is the BR RANKED assignment
-    # and silently queued BR (see br_engine.MATCH_MODES comment).
-    "CS_RANKED": {"label": "CS Ranked", "short": "CS", "mode_id": 15, "match_mode": 1, "cs_flag": 1},
+    # CS Ranked = Clash Squad game mode 15 + RANKED match_mode 6 (ref
+    # homer_player _CS_RANK_MODE=6 "ranked match mode (CS RANK)"). Two
+    # prior silent falls, both user-proven: (1,2) queued BR Ranked;
+    # (15,1) played casual CS. See br_engine.MATCH_MODES comment.
+    "CS_RANKED": {"label": "CS Ranked", "short": "CS", "mode_id": 15, "match_mode": 6, "cs_flag": 1},
     # Normal Clash Squad — distinct queue: game_mode=15 / match_mode=1 are the
     # reference CS bot's create-squad values (br_create_squad_pkt field3=15,
     # field13=1; join defaults gm=15/mm=1). cs_flag=1 keeps the full CS
