@@ -6,10 +6,12 @@ Proves the three requirements the mode exists for:
   1. CS_NORMAL is a first-class mode end to end:
      catalogue (app + engine) -> validation -> storage -> HTTP launch ->
      queued mode switch -> dashboard markup.
-  2. CS_NORMAL cannot accidentally launch CS Ranked or BR Ranked:
-     distinct (mode_id, match_mode, cs_flag) tuple, pairwise-distinct
-     wire packets for every builder, cs_flag=1 pins the CS join/Homer
-     branch, and mode_id=15 can never equal BR's game_mode 1.
+  2. No CS entry can ever queue BR Ranked: the BR-rank wire pair
+     (game_mode 1, match_mode 2) must never appear on a CS mode — both CS
+     entries carry the ref CS contract (15, 1, 1), cs_flag=1 pins the CS
+     join/Homer branch, and mode_id=15 can never equal BR's game_mode 1.
+     (2026-12-15 root-cause fix: CS_RANKED used to send 1/2 and silently
+     queued BR Ranked — user-proven on the phone.)
   3. Shared components are reused without cross-contamination: the same
      create_team / start_match_team / join builders are called with the
      mode's own ids; BR and CS Ranked behaviour is untouched.
@@ -49,7 +51,9 @@ def check(name, cond, extra=""):
 KEY = b"0" * 16
 IV = b"1" * 16
 CSN = {"mode_id": 15, "match_mode": 1, "cs_flag": 1}
-CSR = {"mode_id": 1, "match_mode": 2, "cs_flag": 1}
+# CS Ranked carries the same ref CS contract (15/1) — the old (1/2) was
+# the BR RANKED assignment and silently queued BR (root cause 12-15).
+CSR = {"mode_id": 15, "match_mode": 1, "cs_flag": 1}
 BRR = {"mode_id": 1, "match_mode": 1, "cs_flag": 0}
 
 
@@ -71,9 +75,11 @@ def test_catalogue():
                              A.MATCH_MODES["BR_RANKED"]["label"]))
     check("short code distinct (CSN)", a.get("short") == "CSN"
           and a["short"] != A.MATCH_MODES["CS_RANKED"]["short"])
-    check("all three mode tuples are unique",
-          len({(v["mode_id"], v["match_mode"], v["cs_flag"])
-               for v in A.MATCH_MODES.values()}) == 3)
+    tuples = {(v["mode_id"], v["match_mode"], v["cs_flag"])
+              for v in A.MATCH_MODES.values()}
+    check("BR tuple unique; both CS modes share ref tuple (15,1,1)",
+          len(tuples) == 2 and (1, 1, 0) in tuples and (15, 1, 1) in tuples,
+          str(tuples))
     check("default mode unchanged (BR_RANKED)",
           A.DEFAULT_MODE == "BR_RANKED" == E.DEFAULT_MODE)
 
@@ -93,8 +99,8 @@ def test_selection():
           A._clean_mode("BR_NORMAL") == "BR_RANKED")
     check("engine mode_ids('CS_NORMAL') == (15, 1, 1)",
           E.mode_ids("CS_NORMAL") == (15, 1, 1))
-    check("engine mode_ids tuple differs from CS_RANKED",
-          E.mode_ids("CS_NORMAL") != E.mode_ids("CS_RANKED"))
+    check("engine mode_ids CS_NORMAL == CS_RANKED (same proven CS queue)",
+          E.mode_ids("CS_NORMAL") == E.mode_ids("CS_RANKED") == (15, 1, 1))
     check("engine mode_ids tuple differs from BR_RANKED",
           E.mode_ids("CS_NORMAL") != E.mode_ids("BR_RANKED"))
     E.set_account_launch_profile("T_CSN", mode="CS_NORMAL", player_env="mobile")
@@ -112,31 +118,35 @@ def test_isolation():
     cs_pkt = E.jxe_br_create_team(KEY, IV, region="SG", **CSR)
     csn_pkt = E.jxe_br_create_team(KEY, IV, region="SG", **CSN)
     check("create_team: CSN != BR packet", csn_pkt != br_pkt)
-    check("create_team: CSN != CS_RANKED packet", csn_pkt != cs_pkt)
+    check("create_team: CSN == CS_RANKED (ref CS contract, same queue)",
+          csn_pkt == cs_pkt)
     check("create_team: BR != CS_RANKED (regression)", br_pkt != cs_pkt)
 
     br_j = E.jxe_br_join_match(1, "9", KEY, IV, region="SG", **BRR)
     cs_j = E.jxe_br_join_match(1, "9", KEY, IV, region="SG", **CSR)
     csn_j = E.jxe_br_join_match(1, "9", KEY, IV, region="SG", **CSN)
     check("join_match: CSN != BR packet", csn_j != br_j)
-    check("join_match: CSN != CS_RANKED packet", csn_j != cs_j)
+    check("join_match: CSN == CS_RANKED (ref CS contract, same queue)",
+          csn_j == cs_j)
 
     br_c = E.create_team(KEY, IV, region="SG", mode=BRR["mode_id"], match_mode=BRR["match_mode"])
     cs_c = E.create_team(KEY, IV, region="SG", mode=CSR["mode_id"], match_mode=CSR["match_mode"])
     csn_c = E.create_team(KEY, IV, region="SG", mode=CSN["mode_id"], match_mode=CSN["match_mode"])
-    check("low-level create_team: CSN differs from both",
-          csn_c != br_c and csn_c != cs_c)
+    check("low-level create_team: both CS differ from BR, match each other",
+          csn_c != br_c and cs_c != br_c and csn_c == cs_c)
     br_s = E.start_match_team(1, KEY, IV, region="SG", mode=BRR["mode_id"], match_mode=BRR["match_mode"])
     cs_s = E.start_match_team(1, KEY, IV, region="SG", mode=CSR["mode_id"], match_mode=CSR["match_mode"])
     csn_s = E.start_match_team(1, KEY, IV, region="SG", mode=CSN["mode_id"], match_mode=CSN["match_mode"])
-    check("start_match_team: CSN differs from both",
-          csn_s != br_s and csn_s != cs_s)
+    check("start_match_team: both CS differ from BR, match each other",
+          csn_s != br_s and cs_s != br_s and csn_s == cs_s)
 
     check("CS_NORMAL mode_id never equals BR game_mode (no BR fallback)",
           E.MATCH_MODES["CS_NORMAL"]["mode_id"] != E.BR_MODE_ID
           and E.MATCH_MODES["CS_NORMAL"]["mode_id"] != A.MATCH_MODES["BR_RANKED"]["mode_id"])
-    check("CS_NORMAL match_mode never equals CS_RANKED match_mode",
-          E.MATCH_MODES["CS_NORMAL"]["match_mode"] != E.MATCH_MODES["CS_RANKED"]["match_mode"])
+    check("CS entries never carry the BR-rank pair (1/2): both are 15/1",
+          E.MATCH_MODES["CS_NORMAL"]["match_mode"] == 1
+          and E.MATCH_MODES["CS_RANKED"]["match_mode"] == 1
+          and E.MATCH_MODES["CS_RANKED"]["mode_id"] == 15)
     check("CS_NORMAL cs_flag=1 -> CS join + Homer branch",
           E.mode_ids("CS_NORMAL")[2] == 1)
     check("BR cs_flag=0 stays 0 (BR branch untouched)",

@@ -136,9 +136,18 @@ BR_MAP_ID = 1
 # ---------------------------------------------------------------
 MATCH_MODES = {
     'BR_RANKED': {'mode_id': 1, 'match_mode': 1, 'cs_flag': 0, 'label': 'BR Ranked'},
-    'CS_RANKED': {'mode_id': 1, 'match_mode': 2, 'cs_flag': 1, 'label': 'CS Ranked'},
-    # Normal Clash Squad: reference CS bot's queue values (game_mode 15 /
-    # match_mode 1). cs_flag=1 -> CS join + Homer paths only; mode_id 15 is
+    # ROOT-CAUSE FIX (2026-12-15, user-proven on phone): CS Ranked used to
+    # send (game_mode=1, match_mode=2) — that pair is the BR RANKED
+    # assignment (ref br_rank_startup: "BR RANK requested: game_mode=1
+    # match_mode=2"), so every CS squad silently queued BR Ranked: the
+    # panel showed CS, the profile overview gained BR rank, CS rounds
+    # never ran. The proven CS contract (ref skilluse.br_create_squad_pkt,
+    # the live "Squad CS Bot") is game_mode 15 / match_mode 1; the
+    # ranked-CS flag (match_mode 6) rides the found-frame assignment into
+    # the UDP join, which is already frame-driven (cs_gm/cs_mm).
+    'CS_RANKED': {'mode_id': 15, 'match_mode': 1, 'cs_flag': 1, 'label': 'CS Ranked'},
+    # Same proven CS queue values as CS_RANKED; kept as its own entry for
+    # the UI label. cs_flag=1 -> CS join + Homer paths only; mode_id 15 is
     # never BR's game_mode 1, so no BR fallback is possible.
     'CS_NORMAL': {'mode_id': 15, 'match_mode': 1, 'cs_flag': 1, 'label': 'Normal Clash Squad'},
 }
@@ -1743,10 +1752,12 @@ def _sq_prefix(base, region='BD'):
 OB55_MAP_RESOURCES = [{1: 3, 2: 394}, {1: 4, 2: 391}, {1: 5, 2: 192}, {1: 29, 2: 204}, {1: 22, 2: 120}, {1: 14, 2: 175}, {1: 21}]
 
 def create_team(key, iv, region='BD', game_version='1.132.21', mode=1, match_mode=1):
-    # mode/match_mode come from MATCH_MODES (BR_RANKED: 1/1, CS_RANKED: 1/2)
+    # mode/match_mode come from MATCH_MODES (BR_RANKED: 1/1, CS_RANKED: 15/1);
+    # field9 mirrors match_mode exactly like the ref builders (skilluse
+    # br_create_squad_pkt field9=1 with match_mode1; ref BR create field9=2).
     region = str(region).upper() if region else 'BD'
     cmd = _sq_prefix('05', region)
-    fields = {1: 1, 2: {2: bytes.fromhex('01'), 3: int(mode), 4: 3, 5: 'en', 8: {1: 'IDC3', 2: 123, 3: region}, 9: 2, 10: bytes.fromhex('01090a0b1219202729'), 11: 1, 13: int(match_mode), 14: {1: '08FBA33B4BABE2790205390333330000009700050092005F72697EB2134DCBB2467625142201040e38e848dc0e748c3f6aa04d81000000ff1113090dcacfa16d', 2: 478, 3: '7e585d55', 4: 'y[Z]', 6: 12, 7: '15686677735a7506101c', 8: str(game_version), 9: 3, 10: 1, 11: '03626253513637754174'}, 19: 329, 21: bytes.fromhex('374f521955'), 24: OB55_MAP_RESOURCES, 27: 'a_6534489873065906362'}}
+    fields = {1: 1, 2: {2: bytes.fromhex('01'), 3: int(mode), 4: 3, 5: 'en', 8: {1: 'IDC3', 2: 123, 3: region}, 9: int(match_mode), 10: bytes.fromhex('01090a0b1219202729'), 11: 1, 13: int(match_mode), 14: {1: '08FBA33B4BABE2790205390333330000009700050092005F72697EB2134DCBB2467625142201040e38e848dc0e748c3f6aa04d81000000ff1113090dcacfa16d', 2: 478, 3: '7e585d55', 4: 'y[Z]', 6: 12, 7: '15686677735a7506101c', 8: str(game_version), 9: 3, 10: 1, 11: '03626253513637754174'}, 19: 329, 21: bytes.fromhex('374f521955'), 24: OB55_MAP_RESOURCES, 27: 'a_6534489873065906362'}}
     return create_packet(create_proto(fields).hex(), cmd, key, iv)
 
 def team_fresh(account_id, key, iv, region='BD'):
@@ -3023,11 +3034,11 @@ def _sync_decode_packet(packet, key, mask=None, needed_cmds=None):
         cmd = f['cmd']
         if needed_cmds is not None:
             if cmd not in needed_cmds:
-                return {'kind': kind, 'layout': layout, 'headerLen': hdr_len, 'msgKey': data[0], 'cmd': cmd, 'flags': f['flags'], 'sendOption': f['sendOption'], 'orderId': f.get('orderId'), 'length': f['length'], 'content': b'', 'crcOk': True, 'score': 2, 'total': n}
+                return {'kind': kind, 'layout': layout, 'headerLen': hdr_len, 'msgKey': data[0], 'cmd': cmd, 'flags': f['flags'], 'sendOption': f['sendOption'], 'orderId': f.get('orderId'), 'length': f['length'], 'content': b'', 'strippedHead': data[hdr_len:hdr_len + min(f['length'], n - hdr_len)].hex(), 'crcOk': True, 'score': 2, 'total': n}
             if cmd == MSG_PLAYER_STATE_SYNC and not (f['flags'] & 1):
                 flen = f['length']
                 if flen < 16 or data[hdr_len] != 0 or data[hdr_len + 1] != 2:
-                    return {'kind': kind, 'layout': layout, 'headerLen': hdr_len, 'msgKey': data[0], 'cmd': cmd, 'flags': f['flags'], 'sendOption': f['sendOption'], 'orderId': f.get('orderId'), 'length': flen, 'content': b'', 'crcOk': True, 'score': 2, 'total': n}
+                    return {'kind': kind, 'layout': layout, 'headerLen': hdr_len, 'msgKey': data[0], 'cmd': cmd, 'flags': f['flags'], 'sendOption': f['sendOption'], 'orderId': f.get('orderId'), 'length': flen, 'content': b'', 'strippedHead': data[hdr_len:hdr_len + min(flen, n - hdr_len)].hex(), 'crcOk': True, 'score': 2, 'total': n}
         if crc_ok is None:
             crc_ok = (data[1] & 127) == _sync_crc7_buff(0, memoryview(data)[2:])
         body = data[hdr_len:hdr_len + f['length']]
@@ -3753,6 +3764,7 @@ class MoveState:
         self.cmd_counts = collections.Counter()
         self.undecoded = 0
         self.last_2001_head = None
+        self._stripped_logged = False
         self.owner_uid = None
         self.bootstrap = False
         # Squad formation inputs (2026-12-14): latest other-player snapshot
@@ -3786,8 +3798,16 @@ class MoveState:
                     self.other_players = _pl
             except Exception:
                 pass
-        if frame['cmd'] == MSG_PLAYER_STATE_SYNC:
-            self._on_own_state(frame['content'] or b'')
+        _fcmd = frame['cmd']
+        if _fcmd == MSG_PLAYER_STATE_SYNC:
+            if not frame.get('content') and frame.get('strippedHead') \
+                    and not self._stripped_logged:
+                self._stripped_logged = True
+                print_warning(f'[OWN-STATE] cmd2001 body stripped by decoder '
+                              f'(head={frame["strippedHead"]}) — phase layout change?')
+            self._on_own_state(frame['content'] or b'', cmd=_fcmd)
+        elif _fcmd in (CMD_OWN_STATE_WAITING, CMD_OWN_STATE_INLEAGUE):
+            self._on_own_state(frame['content'] or b'', cmd=_fcmd, guard_slot=True)
         elif frame['cmd'] == 3:
             c = frame['content'] or b''
             if len(c) >= 4:
@@ -3795,21 +3815,43 @@ class MoveState:
                 if sent is not None:
                     self.rtt_ms = int((time.time() - sent) * 1000)
 
-    def _on_own_state(self, content):
-        if not content or len(content) < 16 or content[0] != 0 or content[1] != 2:
+    def _on_own_state(self, content, cmd=2001, guard_slot=False):
+        if not content or len(content) < 16:
             return
         try:
             v = read_varints(content)
         except Exception:
             self.last_2001_head = f'unparseable {content[:12].hex()}'
             return
-        self.last_2001_head = v[:4]
-        if len(v) < 16 or v[0] != 0 or v[1] != 2:
+        if len(v) >= 16 and v[0] == 0 and v[1] == 2:
+            if guard_slot and self.slot is not None and int(v[2]) != int(self.slot):
+                # phase-variant broadcast carrying a FOREIGN player — never
+                # adopt it as our own snapshot.
+                return
+            self.last_2001_head = v[:4]
+            self.slot = v[2]
+            self.server_pos = (zigzag_decode(v[3]), zigzag_decode(v[4]), zigzag_decode(v[5]))
+            self.server_vel_y = zigzag_decode(v[12])
+            self.server_physx_state = v[14]
+            self.server_update_seq += 1
             return
-        self.slot = v[2]
-        self.server_pos = (zigzag_decode(v[3]), zigzag_decode(v[4]), zigzag_decode(v[5]))
-        self.server_vel_y = zigzag_decode(v[12])
-        self.server_physx_state = v[14]
+        # Relaxed path: a phase-variant body whose marker byte changed (the
+        # 2026-12-15 live freeze: cmd2001 kept arriving but with a new head,
+        # so the strict (0,2) check starved server_pos while skills kept
+        # casting from a stale position). Accept ONLY when the snapshot's
+        # slot is ours and the position is sane.
+        if self.slot is None or v[0] != 0:
+            return
+        try:
+            if int(v[2]) != int(self.slot):
+                return
+            pos = (zigzag_decode(v[3]), zigzag_decode(v[4]), zigzag_decode(v[5]))
+        except Exception:
+            return
+        if max(abs(float(p)) for p in pos) > 2_000_000:
+            return
+        self.last_2001_head = f'relaxed(cmd{cmd}) {content[:8].hex()}'
+        self.server_pos = pos
         self.server_update_seq += 1
 
 _LIVE_UDP_GAMES = 0
@@ -3839,8 +3881,14 @@ _CS_UDP_CMDS = frozenset(mid for mid, name in MESSAGE_ID_TO_NAME.items() if name
 # cmd 16: uncatalogued server frame seen only on the CS path after our join
 # (50 bytes) — decoded here so its payload can identify why the room stays
 # silent. Not treated as basic so [CS-FRAME] prints its head once.
-_UDP_NEEDED_CMDS = frozenset((1, 2, 3, 16, 100, 101, 103, 107, 1901, MSG_PLAYER_STATE_SYNC,
+_UDP_NEEDED_CMDS = frozenset((1, 2, 3, 16, 100, 101, 103, 107, 1900, 1901, MSG_PLAYER_STATE_SYNC,
                               CMD_OTHER_STATES, CMD_OTHER_STATES_2014)) | _CS_UDP_CMDS
+# Own-state phase variants: the server switches the player-state body when a
+# CS round goes live (waiting-phase / InLeague). Starving these froze
+# server_pos ~2 min into every match (skills cast from a stale position,
+# round progression never saw fresh own-state).
+CMD_OWN_STATE_WAITING = 2038   # UDP_PLAYER_STATE_SYNC_WAITINGPHASE
+CMD_OWN_STATE_INLEAGUE = 2054  # UDP_PLAYER_STATE_SYNC_InLeague
 _DIAG_BASIC_CMDS = frozenset((1, 2, 3, 100, 101, 103, 107, MSG_PLAYER_STATE_SYNC))
 
 def _adaptive_move_interval() -> float:
@@ -4455,6 +4503,8 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
         _full_to_uid = {}
         _spawned_ref = set()
         _round_ev = [t0]      # last CS round/phase/result/revive/death event
+        _gri_unparsed = []    # cmd1901 heads parse_gri_phase could not read
+        _pri_heads = []       # cmd1900 VAR_SYNC_PRI_DATA heads (first2)
         _cs_round = [-1]      # last seen CS round_no (clears dead on change)
         _spawn_marked = [False]  # one honest own-state marker per client
         _out_logged = [False]    # one print per squad-watched wipe episode
@@ -4528,7 +4578,16 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                                 print_info(f'[CS-ROUND] #{match_index} round '
                                            f'{_prev_round} -> {_cs_round[0]} '
                                            f'(phase {_ph[0]})')
+                        elif len(_gri_unparsed) < 2:
+                            _gri_unparsed.append(1)
+                            print_info(f'[CS-GRI] #{match_index} cmd1901 unparsed '
+                                       f'head={(frame.get("content") or b"")[:24].hex()}')
                     else:
+                        if cmd == 1900 and frame.get('content') \
+                                and len(_pri_heads) < 2:
+                            _pri_heads.append(1)
+                            print_info(f'[CS-PRI] #{match_index} cmd1900 head='
+                                       f'{(frame.get("content") or b"")[:24].hex()}')
                         cs_sm.on_frame(cmd, frame.get('content') or b'', time.time())
                         if cmd == 393:  # RUDP_NOTIFYREVIVE
                             _round_ev[0] = time.time()
@@ -4552,6 +4611,19 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
             # match — the reference implementation treats it the same way.
             if cmd == 103:
                 print_success(f'[MATCH #{match_index}] END cmd={cmd}')
+                try:
+                    _cc = move_state.cmd_counts
+                    _key = {k: _cc.get(k, 0) for k in
+                            (16, 101, 107, 1900, 1901, 415, 416, 463,
+                             2001, 2038, 2054)}
+                    print_info(f'[MATCH #{match_index}] recv-cmds top='
+                               f'{dict(_cc.most_common(12))} key={_key} '
+                               f'own_seq={move_state.server_update_seq} '
+                               f'slot={move_state.slot} pos={move_state.server_pos} '
+                               f'gri_unparsed={len(_gri_unparsed)} '
+                               f'pri_heads={len(_pri_heads)}')
+                except Exception:
+                    pass
                 completed = True
                 local_closed = True
                 anti_stop.set()

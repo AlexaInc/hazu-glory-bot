@@ -77,6 +77,11 @@ CMD_EXECUTE_KILL = _mid('RUDP_EXECUTE_KILL')                # 953
 CMD_KILLINFO = _mid('RUDP_S2C_CSSO_PLAYERKILLINFO')         # 466
 CMD_KILLER_UPDATE = _mid('RUDP_S2C_KILLER_UPDATE')          # 641
 CMD_OWN_STATE = 2001  # UDP_PLAYER_STATE_SYNC (own player-state)
+# Phase variants of the own-state body (server switches when a CS round is
+# live). Feeding them keeps last_own_state_at honest and lets ROUND_END ->
+# ACTIVE progress on fresh state instead of stalling at round1.
+CMD_OWN_STATE_WAITING = _mid('UDP_PLAYER_STATE_SYNC_WAITINGPHASE') or 2038
+CMD_OWN_STATE_INLEAGUE = _mid('UDP_PLAYER_STATE_SYNC_InLeague') or 2054
 # Reference cs_homer_lifecycle (FFGuildGloryBot) integration:
 #   4   = server disconnect  -> close the match (they close on 4 or 103)
 #   101 = RUDP_PLAYER_JOIN   -> carries OUR full entity id (uid match)
@@ -422,7 +427,7 @@ class CSMatchStateMachine:
                     self.events.append(CSEvent(
                         'self_down', {'cmd': cmd, 'round': self.round_no}, now))
             return
-        if cmd == CMD_OWN_STATE:
+        if cmd in (CMD_OWN_STATE, CMD_OWN_STATE_WAITING, CMD_OWN_STATE_INLEAGUE):
             self.last_own_state_at = now
             # spawn -> active: the server started simulating our player
             if self.state == SPAWN_PHASE and self.round_no >= 1:

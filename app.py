@@ -167,7 +167,10 @@ DEFAULT_REGION = "SG"
 # ---------------------------------------------------------------
 MATCH_MODES = {
     "BR_RANKED": {"label": "BR Ranked", "short": "BR", "mode_id": 1, "match_mode": 1, "cs_flag": 0},
-    "CS_RANKED": {"label": "CS Ranked", "short": "CS", "mode_id": 1, "match_mode": 2, "cs_flag": 1},
+    # CS Ranked queues the Clash Squad game mode (15/1 — ref skilluse
+    # br_create_squad_pkt). The old (1,2) pair is the BR RANKED assignment
+    # and silently queued BR (see br_engine.MATCH_MODES comment).
+    "CS_RANKED": {"label": "CS Ranked", "short": "CS", "mode_id": 15, "match_mode": 1, "cs_flag": 1},
     # Normal Clash Squad — distinct queue: game_mode=15 / match_mode=1 are the
     # reference CS bot's create-squad values (br_create_squad_pkt field3=15,
     # field13=1; join defaults gm=15/mm=1). cs_flag=1 keeps the full CS
