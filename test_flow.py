@@ -782,6 +782,13 @@ class FlowRunner:
                       f"statuses={self._statuses()}")
             self._last_error = "matchmaking timeout"
             return
+        # Capture the spawn cursor BEFORE the matchmaking ban_check: the
+        # server pushes own-state markers ~3s after dispatch, while this
+        # gate's ban_check takes ~7-10s (CHECK_DELAY_S x4). Live proof
+        # (2026-12-15 ranked run): markers at 15:28:07, cursor after the
+        # ban_check at 15:28:08 -> spawn window started empty and a real
+        # 3/4 spawn was reported as "spawned 0/4".
+        spawn_cur = self._log_cursor()
         if not await self._gate("matchmaking"):
             return
         self._set("matchmaking", "pass",
@@ -794,7 +801,7 @@ class FlowRunner:
         # (cmd2001) arrives — count distinct uids against the selected
         # squad; fewer than all => FAIL, never a hidden partial spawn.
         self._set("match_spawn", "running")
-        cur = self._log_cursor()
+        cur = spawn_cur  # see capture note above — markers may predate this step
         _need = max(1, len(self.squad_uids))
         _spawned_uids = spawned_uids_from_lines
 
