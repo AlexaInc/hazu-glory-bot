@@ -47,11 +47,16 @@ class TestRegisterUa(unittest.TestCase):
             for lang, region in (("bn", "BD"), ("pt", "BR")):
                 ua = G.build_register_ua(dev, lang, region)
                 self.assertTrue(ua.startswith("GarenaMSDK/4.0.44("))
-                self.assertIn(f"({dev[0]};", ua)
+                # official phone slot1 = Build.MODEL + trailing space
+                self.assertIn(f"({dev[0]} ;", ua)
                 android = dev[1].split(" /")[0].replace("Android OS ", "").strip()
                 self.assertIn(f"Android {android};", ua)
                 self.assertIn(f";{lang};{region};", ua)
-                self.assertIn("app 1.134.21 2019121229;)", ua)
+                # slot5 = installed versionName/versionCode (XAPK-verified)
+                self.assertIn(
+                    f"app {G.OFFICIAL_VERSION_NAME} {G.OFFICIAL_VERSION_CODE};)", ua)
+                self.assertNotIn("1.134.21", ua,
+                                 "UA must carry the APK versionName, not the hot-update version")
 
 
 class TestNamesAndPasswords(unittest.TestCase):
@@ -90,6 +95,21 @@ class TestCreateOneOrdering(unittest.TestCase):
         self.assertLess(i_reg, i_grant)
         # register + grant must both receive the device
         self.assertIn("ua_device=dev_tuple", body)
+        self.assertIn("device_id=device_id", body)
+
+    def test_grant_body_carries_device_id(self):
+        """Official token:grant includes device_id (decompiled service.j.c);
+        our grant must too, and create_one must compute device_id first."""
+        src = open(G.__file__, encoding="utf-8").read()
+        gstart = src.index("def grant_token(")
+        gbody = src[gstart:src.index("\n    def ", gstart + 10)]
+        self.assertIn('body["device_id"] = device_id', gbody)
+        cstart = src.index("def create_one(")
+        cend = src.find("\ndef ", cstart + 10)
+        cbody = src[cstart:cend]
+        self.assertLess(cbody.index("device_id = f\"Google|"),
+                        cbody.index("api.grant_token("),
+                        "device_id must exist before the grant call")
 
 
 if __name__ == "__main__":

@@ -143,16 +143,36 @@ DEVICES = [
 ]
 
 
+# Current official APK identity (fresh XAPK 2026-12-15: version_name=1.132.1,
+# version_code=2019121229). The MSDK UA's fifth slot is ALWAYS
+# "app <versionName> <versionCode>" of the INSTALLED package (decompiled
+# com.beetalk.sdk.networking.t.c() -> helper.t.A()/z()); the old hardcoded
+# "app 1.134.21" was the hot-update remote_version, a versionName no real
+# client can ever send. Refresh both values when the XAPK is updated.
+OFFICIAL_VERSION_NAME = "1.132.1"
+OFFICIAL_VERSION_CODE = "2019121229"
+
+
 def build_register_ua(dev_tuple, lang: str = "bn", region: str = "BD") -> str:
-    """GarenaMSDK User-Agent for the guest-register/token-grant calls, built
-    from the SAME device tuple the account's payloads will claim. The old
-    static USER_AGENTS list (5 strings) was chosen independently of the login
-    device (7 choices) — so ~83% of accounts registered as one model and
-    logged in as another, a mismatch no real client ever produces."""
+    """GarenaMSDK User-Agent for the guest-register/token-grant calls, shaped
+    exactly like the official client's builder (decompiled from the Dec-15
+    XAPK, com.beetalk.sdk.networking.t.c()):
+
+        GarenaMSDK/4.0.44(<MODEL> ;Android <RELEASE>;<dev-lang>;<DEV-COUNTRY>;
+                          app <versionName> <versionCode>;<extraUserAgent>;)
+
+    - slot1: Build.MODEL — the official phone path appends a trailing space
+      (suffix is "" for phones, "tablet" when no radio);
+    - slot3/4: DEVICE locale language/country — for a BD-claiming device that
+      is bn;BD (what a real BD phone reports);
+    - slot5: package versionName/versionCode (see OFFICIAL_VERSION_* above);
+    - slot6: extraUserAgent list, empty by default on official clients.
+    Built from the SAME device tuple the account's payloads claim so the
+    register UA and login payload can never disagree about the hardware."""
     model, os_str = dev_tuple[0], dev_tuple[1]
     android_ver = os_str.split(" /")[0].replace("Android OS ", "").strip()
-    return (f"GarenaMSDK/4.0.44({model};Android {android_ver};{lang};{region};"
-            f"app 1.134.21 2019121229;)")
+    return (f"GarenaMSDK/4.0.44({model} ;Android {android_ver};{lang};{region};"
+            f"app {OFFICIAL_VERSION_NAME} {OFFICIAL_VERSION_CODE};)")
 
 USER_AGENTS = [
     "GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.134.21 2019121229;)",
@@ -740,7 +760,8 @@ class GarenaClient:
         return None
 
     def grant_token(self, uid: int, password: str, gop_url: str, app_version: str, retries: int = 3,
-                    ua_device=None, lang: str = "bn", region: str = "BD") -> Optional[Dict[str, Any]]:
+                    ua_device=None, lang: str = "bn", region: str = "BD",
+                    device_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         url = Config.URL_TOKEN_GRANT
         token_ua = (build_register_ua(ua_device, lang, region)
                     if ua_device else random.choice(USER_AGENTS))
@@ -752,6 +773,10 @@ class GarenaClient:
             "client_type": 2,
             "response_type": "token",
         }
+        # Official client sends device_id in token:grant (decompiled
+        # com.beetalk.sdk.networking.service.j.c()); it was missing here.
+        if device_id:
+            body["device_id"] = device_id
         for att in range(retries):
             headers = {
                 "Host": "100067.connect.garena.com",
@@ -1180,9 +1205,16 @@ class AccountGenerator:
                         break
                     continue
 
+                # device_id/client_ip are needed by the token-grant body
+                # (the official client sends device_id there) and by every
+                # later payload — compute them before step 2.
+                client_ip = random.choice(REGIONAL_IPS.get(region.upper(), REGIONAL_IPS["BD"]))
+                device_id = f"Google|{uuid.uuid4()}"
+
                 # 2. Token Grant
                 tok = api.grant_token(uid, password, gop_url, app_version,
-                                      ua_device=dev_tuple, lang=lang, region=region)
+                                      ua_device=dev_tuple, lang=lang, region=region,
+                                      device_id=device_id)
                 if not tok:
                     if callback and api.last_error:
                         callback(f"[WARN] {api.last_error}")
@@ -1191,8 +1223,6 @@ class AccountGenerator:
                 open_id = tok["open_id"]
                 access_token = tok["access_token"]
                 platform = tok.get("platform", 4)
-                client_ip = random.choice(REGIONAL_IPS.get(region.upper(), REGIONAL_IPS["BD"]))
-                device_id = f"Google|{uuid.uuid4()}"
                 _save_device_entry(uid, device_id, client_ip, dev_tuple=dev_tuple,
                                    env=env, profile=dev_prof if env_profile else None)
                 _save_device_entry(open_id, device_id, client_ip, dev_tuple=dev_tuple,
