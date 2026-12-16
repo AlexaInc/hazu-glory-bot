@@ -284,8 +284,8 @@ def t_register_cookie_and_version():
           "GEN_SHARED_COOKIE" not in src)
     check("no Cookie header injected into register",
           '"Cookie": GEN_SHARED_COOKIE' not in src)
-    check("UA app version = live version (app 1.134.21)",
-          "app 1.134.21" in src, f"count={src.count('app 1.134.21')}")
+    check("UA app version = live version (app 1.135.1)",
+          "app 1.135.1" in src, f"count={src.count('app 1.135.1')}")
     check("no stale 1.132.21 UA/fallback strings",
           "1.132.21" not in src, f"count={src.count('1.132.21')}")
 

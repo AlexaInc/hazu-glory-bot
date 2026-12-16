@@ -1417,7 +1417,7 @@ async def join_clan(jwt_token: str, clan_id: str, region: str = "BD", server_url
             "Authorization": f"Bearer {jwt_token}",
             "X-Unity-Version": "2018.4.12f1",
             "X-GA": "v1 1",
-            "ReleaseVersion": "OB55",
+            "ReleaseVersion": "OB56",
             "Content-Type": "application/octet-stream",
             "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 11; SM-A305F)",
             "Host": base_url.replace("https://", "").replace("http://", "").split("/")[0],
@@ -1540,7 +1540,7 @@ async def build_match_startup_packets(token: str, udp_key: str, match_code: Any,
     mid = bytes.fromhex("0000000001000102030101") + await has_ssan_zig(len(reg)) + reg.encode()
     mid += bytes.fromhex("0001030001000004")
     mid += await has_ssan_zig(len(client_version)) + client_version.encode()
-    mid += await has_ssan_zig(len("2019121229")) + b"2019121229"
+    mid += await has_ssan_zig(len("2019121489")) + b"2019121489"
     mid += csoversea_block
     clean_ip = server_ip.split(":")[0] if server_ip else "0.0.0.0"
     mid += await has_ssan_zig(len(clean_ip)) + clean_ip.encode()
@@ -1695,7 +1695,7 @@ async def _get_version_config_cached() -> Tuple[str, str, str]:
         )
         if r.status_code == 200:
                 d = r.json()
-                rel = d.get("latest_release_version") or "OB55"
+                rel = d.get("latest_release_version") or "OB56"
                 cv = d.get("remote_version") or "1.132.21"
                 su = d.get("server_url") or "https://loginbp.ppmainecoonghj.com/"
                 _VER_CACHE = (rel, cv, su)
@@ -1703,7 +1703,7 @@ async def _get_version_config_cached() -> Tuple[str, str, str]:
                 return _VER_CACHE
     except Exception:
         pass
-    return ("OB55", "1.132.21", "https://loginbp.ppmainecoonghj.com/")
+    return ("OB56", "1.132.21", "https://loginbp.ppmainecoonghj.com/")
 
 
 def _extract_raw_key_iv(resp_bytes: bytes, offset: int = 0) -> Tuple[bytes, bytes]:
@@ -2550,7 +2550,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 "auth_type": "guest",
                 "auth_uid": uid_s,
                 "auth_password": str(a["password"]),
-                "release_version": "OB55",
+                "release_version": "OB56",
                 "client_version": "1.132.21",
                 "aes_ak": ak_val,
                 "iv_i": iv_val,
@@ -2639,7 +2639,7 @@ async def api_ping(request):
     return aiohttp.web.json_response({
         "pong": True,
         "app": "HAZU BOT CONTROL PANEL",
-        "version": "OB55",
+        "version": "OB56",
         "regions": SUPPORTED_REGIONS,
         "default_region": DEFAULT_REGION,
     })
@@ -4087,7 +4087,7 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
                         "Content-Type": "application/x-www-form-urlencoded",
                         "X-GA": "v1 1",
                         "X-GA-SV": str(srv_t if srv_t > 0 else int(now)),
-                        "ReleaseVersion": "OB55",
+                        "ReleaseVersion": "OB56",
                         "X-Unity-Version": "2018.4.12f1",
                         "Host": base_url.replace("https://", "").replace("http://", "").split("/")[0],
                     }
@@ -4851,7 +4851,7 @@ async def main():
                         "auth_type": "guest",
                         "auth_uid": uid,
                         "auth_password": pwd,
-                        "release_version": "OB55",
+                        "release_version": "OB56",
                         "client_version": "1.132.21",
                         "aes_ak": ak_val,
                         "iv_i": iv_val,

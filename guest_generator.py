@@ -50,9 +50,9 @@ class Config:
 
     CLIENT_SECRET = "2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3"
     APP_ID = 100067
-    RELEASE_VER = "OB55"
-    GAME_VERSION = "1.134.21"
-    GAME_VERSION_CODE = "2019121229"
+    RELEASE_VER = "OB56"
+    GAME_VERSION = "1.135.1"
+    GAME_VERSION_CODE = "2019121489"
     GA_SV = "1794926872"
     UNITY_VERSION = "2018.4.12f1"
 
@@ -143,14 +143,14 @@ DEVICES = [
 ]
 
 
-# Current official APK identity (fresh XAPK 2026-12-15: version_name=1.132.1,
-# version_code=2019121229). The MSDK UA's fifth slot is ALWAYS
+# Current official APK identity (fresh XAPK 2026-12-16: version_name=1.135.1,
+# version_code=2019121489 — OB56 Winterlands). The MSDK UA's fifth slot is ALWAYS
 # "app <versionName> <versionCode>" of the INSTALLED package (decompiled
 # com.beetalk.sdk.networking.t.c() -> helper.t.A()/z()); the old hardcoded
 # "app 1.134.21" was the hot-update remote_version, a versionName no real
 # client can ever send. Refresh both values when the XAPK is updated.
-OFFICIAL_VERSION_NAME = "1.132.1"
-OFFICIAL_VERSION_CODE = "2019121229"
+OFFICIAL_VERSION_NAME = "1.135.1"
+OFFICIAL_VERSION_CODE = "2019121489"
 
 
 def build_register_ua(dev_tuple, lang: str = "bn", region: str = "BD") -> str:
@@ -175,11 +175,11 @@ def build_register_ua(dev_tuple, lang: str = "bn", region: str = "BD") -> str:
             f"app {OFFICIAL_VERSION_NAME} {OFFICIAL_VERSION_CODE};)")
 
 USER_AGENTS = [
-    "GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.134.21 2019121229;)",
-    "GarenaMSDK/4.0.44(Samsung SM-M135F;Android 13;bn;BD;app 1.134.21 2019121229;)",
-    "GarenaMSDK/4.0.44(Realme RMX3630;Android 12;bn;BD;app 1.134.21 2019121229;)",
-    "GarenaMSDK/4.0.44(Vivo V2149;Android 13;en;BD;app 1.134.21 2019121229;)",
-    "GarenaMSDK/4.0.44(OnePlus CPH2411;Android 13;en;BD;app 1.134.21 2019121229;)",
+    "GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.135.1 2019121489;)",
+    "GarenaMSDK/4.0.44(Samsung SM-M135F;Android 13;bn;BD;app 1.135.1 2019121489;)",
+    "GarenaMSDK/4.0.44(Realme RMX3630;Android 12;bn;BD;app 1.135.1 2019121489;)",
+    "GarenaMSDK/4.0.44(Vivo V2149;Android 13;en;BD;app 1.135.1 2019121489;)",
+    "GarenaMSDK/4.0.44(OnePlus CPH2411;Android 13;en;BD;app 1.135.1 2019121489;)",
 ]
 
 # ============ PLAYER ENVIRONMENT PROFILES (mirrors br_engine.PLAYER_ENVS) ============
@@ -466,14 +466,14 @@ def fetch_version_config(region: str = "BD", session: Optional[requests.Session]
         f"&lang={lang}&device=android&channel=android&appstore=googleplay"
         f"&region={reg}&whitelist_version=1.3.0&whitelist_sp_version=1.0.0"
     )
-    res = ("OB55", "1.134.21", "https://loginbp.ppmainecoonghj.com/", "https://ffmconnect.ppmainecoonghj.com", app_version)
+    res = ("OB56", "1.134.21", "https://loginbp.ppmainecoonghj.com/", "https://ffmconnect.ppmainecoonghj.com", app_version)
     try:
         r = s.get(url, timeout=5, verify=False)
         if r.status_code == 200:
             j = r.json()
             server_url = j.get("server_url") or "https://loginbp.ppmainecoonghj.com/"
             remote_version = j.get("remote_version") or "1.134.21"
-            latest_release = j.get("latest_release_version") or "OB55"
+            latest_release = j.get("latest_release_version") or "OB56"
             gops = [u.strip() for u in j.get("gop_url", "").split(";") if u.strip()]
             gop_1 = gops[0] if gops else "https://ffmconnect.ppmainecoonghj.com"
             if j.get("vercfg_sign"):
@@ -655,7 +655,7 @@ def build_login_and_data_payloads(
         78:  3,
         79:  2,
         81:  "64",
-        83:  "2019121229",
+        83:  "2019121489",
         85:  3,
         86:  "OpenGLES2",
         87:  4095,
@@ -822,7 +822,7 @@ class GarenaClient:
             candidates.append(f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         candidates.append(f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         for cand in candidates:
-            # Field contract (OB55 client / live-server enforced since
+            # Field contract (OB56 client / live-server enforced since
             # 2026-12-15 ~07:52): field15 must be the REGION CODE — sending
             # the language here left accounts unbound and every subsequent
             # MajorLogin answered 404 account_not_found. field16=1 and
@@ -1157,7 +1157,7 @@ class AccountGenerator:
     ) -> Optional[Dict[str, Any]]:
         """
         Creates one Free Fire Guest account.
-        Defaults to Active mode (active_mode=True) for full OB55 in-game initialization.
+        Defaults to Active mode (active_mode=True) for full OB56 in-game initialization.
         `player_env` selects the device fingerprint the account is REGISTERED with
         (mobile/tablet/emulator) — it must match what br_engine later logs in with,
         otherwise the server keeps the registration-time classification (Bug B).
