@@ -182,3 +182,33 @@ Remaining blocker = **server-side restriction**:
 Endpoint selection: correct. Version config: current. Field contract:
 capture-verified. Not fixable client-side; live login claim withheld
 until a legitimate live test passes (constraint 9).
+
+### §32.1 — Final protocol/contract map (post-`fix it` sweep, 12-18 13:4x)
+- All region configs (BD/IND/ME/SG/ID/PK/EU/US/TH/VN/NA/LK) return the
+  SAME server_url (loginbp.ppmainecoonghj.com) — no regional alternate.
+- All live auth frontends identical: loginbp/clientbp.ppmainecoonghj,
+  clientbp.freefireind.in, client.us.freefiremobile.com
+  (OB55=503 no-backend, OB56=gate500). ggpolarbear/freefiremobile
+  loginbp variants = DNS-FAIL. Unified gateway everywhere.
+- Protocol edge (all -> 503): HTTP/2 (nghttp2 ALPN ver=2), HTTP/1.0,
+  HTTP/1.1; port80 = empty reply; no AAAA (IPv4 only).
+- OB56 app contract by endpoint (SV=non-digit):
+  * MajorLogin/MajorRegister/ChooseNewbieChoice -> SignError1 (or 500/\n
+    for register/newbie) — credential-issuing endpoints sign-walled;
+    value-independent of X-GA (v1 1 / v1<sign> / sign / version) and
+    X-GA-RV (1 / OB55 / OB56), body-independent (empty/random/AES/
+    f107-structured).
+  * GetLoginData/ChooseRegion -> **401 missing Authorization** — normal
+    session contract, NO sign needed (only a Bearer jwt; all pool jwts
+    expired).
+  * Gate rejection (digit SV) advertises response header
+    `x-ga-rv: 1` — informational only; sending X-GA-RV:1 changes nothing.
+- Sign source exhausted OFFICIALLY: ver.php fields (all), SSO responses
+  (grant_full.json keys: uid/open_id/access_token/refresh_token/
+  platform/expiry/scope — no sign field), response headers (none but
+  x-ga-rv:1), public constants (vercfg_sign full/hex,1.135.4,1.8.1,
+  hotfix hash, OB56, garbage). Valid X-GA-SV = derived/protected
+  client material — reconstruction barred by constraint 6.
+- Conclusion unchanged: server-side restriction (OB55 pool drained +
+  OB56 credential endpoints sign-walled). No client-side fix remains
+  inside the constraints; OB55 restoration => existing code works.
