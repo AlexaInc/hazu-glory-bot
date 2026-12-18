@@ -71,12 +71,13 @@ def t_send_and_throttle():
               len(stub.calls) == 2, len(stub.calls))
         c = stub.calls[0]
         check("URL is dedicated network_log host /NetworkLogEvent "
-              "(RCA §23: server_url/loginbp never used)",
-              c["url"] == "https://bdnetwork.ggblueshark.com/NetworkLogEvent",
+              "(RCA §23: server_url/loginbp never used; ggblueshark is "
+              "NXDOMAIN -> migrated to the live ggpolarbear sibling)",
+              c["url"] == "https://bdnetwork.ggpolarbear.com/NetworkLogEvent",
               c["url"])
         check("second path is dedicated /LogEvent",
               stub.calls[1]["url"] ==
-              "https://bdnetwork.ggblueshark.com/LogEvent",
+              "https://bdnetwork.ggpolarbear.com/LogEvent",
               stub.calls[1]["url"])
         check("Bearer JWT header", c["headers"].get("Authorization")
               == "Bearer JWT.TOK", c["headers"].get("Authorization"))
@@ -171,9 +172,10 @@ def t_dual_target_sg():
         urls = [c["url"] for c in stub.calls]
         check("one host x two paths (server_url ignored)",
               len(urls) == 2, urls)
-        check("dedicated sgnetwork host (both paths)",
-              urls == ["https://sgnetwork.ggblueshark.com/NetworkLogEvent",
-                       "https://sgnetwork.ggblueshark.com/LogEvent"],
+        check("dedicated sgnetwork host (both paths; ggblueshark NXDOMAIN "
+              "migrated to ggpolarbear)",
+              urls == ["https://sgnetwork.ggpolarbear.com/NetworkLogEvent",
+                       "https://sgnetwork.ggpolarbear.com/LogEvent"],
               urls)
         check("cluster/loginbp never contacted",
               all("clientbp" not in u and "loginbp" not in u for u in urls),

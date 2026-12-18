@@ -81,8 +81,8 @@ c = FakeClient(200)
 ok = _run(c)
 urls = [x['url'] for x in c.calls]
 check('url_two_paths', urls == [
-    'https://nanetwork.ggblueshark.com/NetworkLogEvent',
-    'https://nanetwork.ggblueshark.com/LogEvent'], str(urls))
+    'https://nanetwork.ggpolarbear.com/NetworkLogEvent',
+    'https://nanetwork.ggpolarbear.com/LogEvent'], str(urls))
 check('server_url_never_used',
       all('cluster.example.invalid' not in u for u in urls), str(urls))
 check('no_double_slash', all('//' not in u.replace('https://', '')
@@ -103,7 +103,7 @@ try:
                                     _client=c2))
     urls2 = [x['url'] for x in c2.calls]
     check('config_host_exact',
-          urls2[0] == 'https://sgnetwork.ggblueshark.com/NetworkLogEvent',
+          urls2[0] == 'https://sgnetwork.ggpolarbear.com/NetworkLogEvent',
           str(urls2))
 finally:
     _gg._EXTRA_CONFIG = saved_gg

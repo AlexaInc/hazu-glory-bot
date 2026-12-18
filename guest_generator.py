@@ -228,6 +228,15 @@ KEYSTREAM = bytes([0x30,0x30,0x30,0x32,0x30,0x31,0x37,0x30,0x30,0x30,0x30,0x30,0
 _VERSION_CONFIG_CACHE: Dict[str, Tuple[str, str, str, str, str]] = {}
 _VERCFG_SIGN_CACHE: Dict[str, str] = {"IND": "1.763c4ba554933976", "BD": "1.ca0297f5195a4bdf"}
 DEFAULT_VERCFG_SIGN = "1.ca0297f5195a4bdf"
+
+# Wire ReleaseVersion pin for loginbp/clientbp HTTP endpoints.
+# The version config's latest_release_version (OB56) remains the CLAIM
+# value for payloads/jwt, but the ReleaseVersion REQUEST HEADER must
+# stay on the proven-live OB55 route: the OB56 route answers 500
+# pre-content on loginbp and 401 'signature is invalid' on clientbp
+# for every request we send (verified 2026-12-16/17 — OB56_REVERSAL_
+# NOTES.md §30). Every login-family caller pins this constant.
+WIRE_RELEASE_VERSION = "OB55"
 _REG_LOCK = threading.Lock()
 _LAST_REG_AT = 0.0
 _REG_MIN_GAP = 1.6
@@ -466,13 +475,13 @@ def fetch_version_config(region: str = "BD", session: Optional[requests.Session]
         f"&lang={lang}&device=android&channel=android&appstore=googleplay"
         f"&region={reg}&whitelist_version=1.3.0&whitelist_sp_version=1.0.0"
     )
-    res = ("OB56", "1.134.21", "https://loginbp.ppmainecoonghj.com/", "https://ffmconnect.ppmainecoonghj.com", app_version)
+    res = ("OB56", "1.135.4", "https://loginbp.ppmainecoonghj.com/", "https://ffmconnect.ppmainecoonghj.com", app_version)
     try:
         r = s.get(url, timeout=5, verify=False)
         if r.status_code == 200:
             j = r.json()
             server_url = j.get("server_url") or "https://loginbp.ppmainecoonghj.com/"
-            remote_version = j.get("remote_version") or "1.134.21"
+            remote_version = j.get("remote_version") or "1.135.4"
             latest_release = j.get("latest_release_version") or "OB56"
             gops = [u.strip() for u in j.get("gop_url", "").split(";") if u.strip()]
             gop_1 = gops[0] if gops else "https://ffmconnect.ppmainecoonghj.com"
@@ -768,6 +777,13 @@ class GarenaClient:
     def grant_token(self, uid: int, password: str, gop_url: str, app_version: str, retries: int = 3,
                     ua_device=None, lang: str = "bn", region: str = "BD",
                     device_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        # token:grant requires an INTEGER uid — a string uid is answered
+        # HTTP 400 error_params (verified live). Coerce numeric strings
+        # and fail fast on anything else instead of burning retries.
+        try:
+            uid = int(uid)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"grant_token: uid must be an integer, got {uid!r}") from exc
         url = Config.URL_TOKEN_GRANT
         token_ua = (build_register_ua(ua_device, lang, region)
                     if ua_device else random.choice(USER_AGENTS))
@@ -822,23 +838,31 @@ class GarenaClient:
             candidates.append(f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         candidates.append(f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         for cand in candidates:
-            # Field contract (OB56 client / live-server enforced since
-            # 2026-12-15 ~07:52): field15 must be the REGION CODE — sending
-            # the language here left accounts unbound and every subsequent
-            # MajorLogin answered 404 account_not_found. field16=1 and
-            # field19=device_id are part of the same known-good register set.
+            # Field contract per TODAY's OB56 client binary (ob56_v7a XAPK,
+            # decoded from global-metadata ProtoMember attributes 2026-12-16)
+            # and cross-checked against a real official-client capture:
+            #   1 nickname, 2 access_token, 3 open_id, 4 region,
+            #   5 avatar_id, 6 platform_type, 7 platform_sdk_id,
+            #   8 source, 10 editor_register_key (unset = omitted),
+            #   13 newbie_choice, 14 platform_register_info, 15 LANGUAGE
+            #   (capture shows "en"; the pre-OB56 "15=REGION" layout is
+            #   obsolete), 16 using_version, 17 is_newbie_choice,
+            #   18 register_signature (unset), 19 register_time (varint),
+            #   20 client_version, 21 plat_id, 22 gin_report_data.
             fields = {
                 1: cand,
                 2: access_token,
                 3: open_id,
+                4: str(region).upper(),
                 5: 102000007,
                 6: 4,
                 7: 1,
                 13: 1,
                 14: field14,
-                15: str(region).upper(),
+                15: str(lang),
                 16: 1,
-                19: device_id or ("Google|" + str(uuid.uuid4())),
+                17: 1,
+                19: int(time.time()),
                 20: game_version,
                 21: 1,
                 22: FIELD_22,
@@ -851,9 +875,17 @@ class GarenaClient:
                 "Accept": "*/*",
                 "Accept-Encoding": "deflate, gzip",
                 "Authorization": "Bearer ",
-                "Content-Type": "application/x-www-form-urlencoded",
-                "ReleaseVersion": str(release_v),
-                "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+            "Content-Type": "application/x-www-form-urlencoded",
+            # loginbp routes by ReleaseVersion: the OB56 route answers 500
+            # ('\\n') to EVERY request we send (cipher/plaintext, any schema
+            # variant, any auth header) and 400 'invalid request body' for
+            # octet-stream cipher — while the OB55 route runs the working
+            # pipeline: verified 2026-12-16 with full MajorRegisterRes
+            # (account_id + flags) and MajorLogin JWT + server_url.
+            # release_v stays in the signature for callers; the wire value
+            # is pinned until an OB56-valid body exists.
+            "ReleaseVersion": WIRE_RELEASE_VERSION,
+            "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
                 "X-GA": "v1 1",
                 "X-GA-SV": str(int(time.time())),
                 "X-Unity-Version": Config.UNITY_VERSION,
@@ -882,7 +914,11 @@ class GarenaClient:
             "Accept-Encoding": "deflate, gzip",
             "Authorization": "Bearer ",
             "Content-Type": "application/x-www-form-urlencoded",
-            "ReleaseVersion": release_version,
+            # Same loginbp ReleaseVersion routing as major_register: the
+            # OB56 route answers 500 + 64B garbage; the OB55 route returns
+            # the full LoginRes (jwt@8, server_url@10, account_id@1) —
+            # verified 2026-12-16. release_version stays for callers.
+            "ReleaseVersion": WIRE_RELEASE_VERSION,
             "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
             "X-GA": "v1 1",
             "X-GA-SV": str(int(time.time())),
@@ -899,7 +935,14 @@ class GarenaClient:
                 resp = self.session.post(url, headers=hdrs, data=payload,
                                          verify=False, timeout=8)
                 if resp.status_code != 200 or len(resp.content) < 40:
-                    self.last_error = f"MajorLogin HTTP {resp.status_code}: {resp.text[:100]}"
+                    hint = ""
+                    if resp.status_code == 500 and len(resp.content) <= 65:
+                        hint = (" (loginbp pre-content reject — ReleaseVersion "
+                                "route gate; wire must stay "
+                                f"{WIRE_RELEASE_VERSION})")
+                    self.last_error = (
+                        f"MajorLogin HTTP {resp.status_code}: "
+                        f"{resp.text[:100]}{hint}")
                     continue
                 if b"Protection Bypass" in resp.content or b"account banned" in resp.content.lower():
                     return None
@@ -942,7 +985,9 @@ class GarenaClient:
             "Authorization": f"Bearer {jwt_token}",
             "Connection": "Keep-Alive",
             "Content-Type": "application/x-www-form-urlencoded",
-            "ReleaseVersion": release_version,
+            # loginbp/clientbp route by ReleaseVersion like MajorLogin:
+            # OB56 answers 401 here, OB55 is the working pipeline (2026-12-16).
+            "ReleaseVersion": WIRE_RELEASE_VERSION,
             "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
             "X-GA": "v1 1",
             "X-GA-SV": str(int(time.time())),
@@ -1000,7 +1045,10 @@ class GarenaClient:
             "Authorization": f"Bearer {auth_token}",
             "X-GA": "v1 1",
             "X-GA-SV": str(int(time.time())),
-            "ReleaseVersion": str(release_version),
+            # loginbp routes by ReleaseVersion like MajorLogin: OB56 is
+            # gated server-side; pin the live OB55 route (the caller's
+            # release_version stays the config claim value).
+            "ReleaseVersion": WIRE_RELEASE_VERSION,
             "Content-Type": "application/x-www-form-urlencoded",
             "X-Unity-Version": Config.UNITY_VERSION,
         }
@@ -1036,16 +1084,21 @@ class GarenaClient:
             "Authorization": f"Bearer {jwt_token}",
             "X-GA": "v1 1",
             "X-GA-SV": str(int(time.time())),
-            "ReleaseVersion": str(release_version),
+            # OB56 edge rejects these calls with 401 'signature is invalid';
+            # OB55 is the working pipeline (SelectPresetLoadout 200 verified
+            # 2026-12-16). release_version stays for callers.
+            "ReleaseVersion": WIRE_RELEASE_VERSION,
             "Content-Type": "application/x-www-form-urlencoded",
             "X-Unity-Version": Config.UNITY_VERSION,
         }
         try:
             r = self.session.post(url, headers=hdrs, data=payload, verify=False, timeout=8)
             self.last_status = int(r.status_code)
+            self.last_body = r.content
             return r.status_code == 200
         except Exception:
             self.last_status = 0
+            self.last_body = b""
             return False
 
     def give_account_newbie_roles(self, jwt_token: str, server_url: str,
@@ -1077,10 +1130,19 @@ class GarenaClient:
 
     def equip_homer(self, jwt_token: str, server_url: str,
                     release_version: str) -> bool:
-        """GiveAccountNewbieRoles + SelectPresetLoadout. True only if both OK."""
+        """GiveAccountNewbieRoles + SelectPresetLoadout. True only if both OK.
+
+        OB56-era exception (verified 2026-12-16): fresh accounts arrive with
+        the newbie roles ALREADY granted — the explicit give answers
+        400 BR_INVENTORY_PURCHASE_FAIL (duplicate purchase) for every
+        preset id, while SelectPresetLoadout still returns 200. Treat that
+        duplicate-fail as satisfied; the preset select is the operative call."""
         if not jwt_token:
             return False
         ok1 = self.give_account_newbie_roles(jwt_token, server_url, release_version)
+        if (not ok1 and int(getattr(self, "last_status", 0) or 0) == 400
+                and b"BR_INVENTORY_PURCHASE_FAIL" in (getattr(self, "last_body", b"") or b"")):
+            ok1 = True
         time.sleep(0.4)
         ok2 = self.select_preset_homer(jwt_token, server_url, release_version)
         return bool(ok1 and ok2)
@@ -1094,7 +1156,9 @@ class GarenaClient:
             "Authorization": f"Bearer {jwt_token}",
             "Content-Type": "application/x-www-form-urlencoded",
             "Host": base.replace("https://", "").replace("http://", "").split("/")[0],
-            "ReleaseVersion": str(release_version),
+            # clientbp routes by ReleaseVersion like MajorLogin: OB56 is
+            # gated server-side (401/500); pin the live OB55 route.
+            "ReleaseVersion": WIRE_RELEASE_VERSION,
             "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
             "X-GA": "v1 1",
             "X-GA-SV": str(int(time.time())),
@@ -1309,7 +1373,11 @@ class AccountGenerator:
                 # Region selection if server_url not yet returned
                 if not server_url_raw:
                     api.choose_region(region, jwt_token, login_url, release_v)
-                    for _login_att2 in range(3):
+                    # Region assignment is async server-side: fresh accounts
+                    # omit field-10 until the lock settles. Give ChooseRegion
+                    # + the lock time to land (was 3x0.01s — always lost the
+                    # race on first-login responses).
+                    for _login_att2 in range(5):
                         mp2, lp2 = build_login_and_data_payloads(
                             access_token, open_id, platform, game_version, lang, region, client_ip, device_id=device_id, device_profile=dev_prof
                         )
@@ -1318,7 +1386,7 @@ class AccountGenerator:
                             res_json = res_json2
                             login_payload = lp2
                             break
-                        time.sleep(0.01)
+                        time.sleep(2.0)
 
                     jwt_token = _gd(res_json, 8) or jwt_token
                     server_url_raw = _gd(res_json, 10)

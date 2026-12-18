@@ -1405,6 +1405,14 @@ def _create_clan_payload(clan_id: str) -> Optional[bytes]:
         return None
 
 
+# Wire ReleaseVersion pin for loginbp/clientbp (mirrors
+# guest_generator.WIRE_RELEASE_VERSION): the config latest_release_
+# version (OB56) stays the payload/jwt claim value, but the request
+# HEADER stays on the proven-live OB55 route — the OB56 route answers
+# 500 pre-content (loginbp) / 401 'signature is invalid' (clientbp).
+WIRE_RELEASE_VERSION = "OB55"
+
+
 async def join_clan(jwt_token: str, clan_id: str, region: str = "BD", server_url: Optional[str] = None) -> Tuple[bool, str]:
     try:
         payload = _create_clan_payload(clan_id)
@@ -1417,7 +1425,7 @@ async def join_clan(jwt_token: str, clan_id: str, region: str = "BD", server_url
             "Authorization": f"Bearer {jwt_token}",
             "X-Unity-Version": "2018.4.12f1",
             "X-GA": "v1 1",
-            "ReleaseVersion": "OB56",
+            "ReleaseVersion": WIRE_RELEASE_VERSION,
             "Content-Type": "application/octet-stream",
             "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 11; SM-A305F)",
             "Host": base_url.replace("https://", "").replace("http://", "").split("/")[0],
@@ -1757,7 +1765,9 @@ async def gl_major_login(payload: bytes, login_url: str, release_version: str) -
         "Accept-Encoding": "deflate, gzip",
         "Authorization": "Bearer ",
         "Content-Type": "application/x-www-form-urlencoded",
-        "ReleaseVersion": release_version,
+        # loginbp routes by ReleaseVersion: pin the live OB55 route
+        # (the caller's release_version stays the config claim value).
+        "ReleaseVersion": WIRE_RELEASE_VERSION,
         "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
         "X-GA": "v1 1",
         "X-GA-SV": str(int(time.time())),
@@ -1822,7 +1832,8 @@ async def gl_get_login_data(payload: bytes, jwt_token: str, server_url: str, rel
         "Accept-Encoding": "deflate, gzip",
         "Authorization": f"Bearer {jwt_token}",
         "Content-Type": "application/x-www-form-urlencoded",
-        "ReleaseVersion": release_version,
+        # clientbp routes by ReleaseVersion: pin the live OB55 route.
+        "ReleaseVersion": WIRE_RELEASE_VERSION,
         "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
         "X-GA": "v1 1",
         "X-GA-SV": str(int(time.time())),
@@ -4087,7 +4098,7 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
                         "Content-Type": "application/x-www-form-urlencoded",
                         "X-GA": "v1 1",
                         "X-GA-SV": str(srv_t if srv_t > 0 else int(now)),
-                        "ReleaseVersion": "OB56",
+                        "ReleaseVersion": WIRE_RELEASE_VERSION,
                         "X-Unity-Version": "2018.4.12f1",
                         "Host": base_url.replace("https://", "").replace("http://", "").split("/")[0],
                     }
