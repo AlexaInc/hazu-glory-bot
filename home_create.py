@@ -5,8 +5,9 @@ Creates ONE Free Fire guest account from a residential IP, prints the record
 as JSON, and watches the ban fuse for ~6 minutes (support checker, no logins).
 
 Usage:
-    python3 home_create.py            # region NA (what non-BD IPs lock into)
-    HOME_REGION=BD python3 home_create.py
+    python3 home_create.py            # region BD (the proven stack —
+                                      # third-party script defaults BD too)
+    HOME_REGION=NA python3 home_create.py   # override
 
 Output: one JSON line to stdout + appended to home_accounts.json
 (send that file/paste the JSON back so the record can join the pool).
@@ -28,7 +29,7 @@ except ModuleNotFoundError as exc:
           "then rerun:  python home_create.py", flush=True)
     raise SystemExit(4)
 
-REGION = os.environ.get("HOME_REGION", "NA")
+REGION = os.environ.get("HOME_REGION", "BD")
 
 HDR = {
     "X-Requested-With": "B6FksShzIgjfrYImLpTsadjS86sddhFH",

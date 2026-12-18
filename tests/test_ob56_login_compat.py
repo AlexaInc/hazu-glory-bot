@@ -525,7 +525,10 @@ class TestEndpointSelection(unittest.TestCase):
         hosts = E._network_log_hosts("BD", "https://clientbp.ppmainecoonghj.com")
         self.assertTrue(any("bdnetwork.ggpolarbear.com" in h for h in hosts),
                         hosts)
-        self.assertFalse(any("ggblueshark.com" in h for h in hosts), hosts)
+        # both candidates returned: migrated sibling first, official
+        # config value as fallback (live for NA; NXDOMAIN elsewhere)
+        self.assertTrue(hosts and "ggpolarbear.com" in hosts[0], hosts)
+        self.assertTrue(any("ggblueshark.com" in h for h in hosts), hosts)
 
     def test_nle_fallback_host_rewrites_too(self):
         G._EXTRA_CONFIG.pop("BD", None)
@@ -533,7 +536,10 @@ class TestEndpointSelection(unittest.TestCase):
         hosts = E._network_log_hosts("BD", "https://clientbp.ppmainecoonghj.com")
         self.assertTrue(any("bdnetwork.ggpolarbear.com" in h for h in hosts),
                         hosts)
-        self.assertFalse(any("ggblueshark.com" in h for h in hosts), hosts)
+        # both candidates returned: migrated sibling first, official
+        # config value as fallback (live for NA; NXDOMAIN elsewhere)
+        self.assertTrue(hosts and "ggpolarbear.com" in hosts[0], hosts)
+        self.assertTrue(any("ggblueshark.com" in h for h in hosts), hosts)
 
 
 # ------------------------------------------------- 5. error handling
@@ -722,7 +728,10 @@ class TestOfficialConfigContract(unittest.TestCase):
             hosts = E._network_log_hosts(
                 "BD", "https://clientbp.ppmainecoonghj.com")
             self.assertTrue(any("ggpolarbear.com" in h for h in hosts), hosts)
-            self.assertFalse(any("ggblueshark.com" in h for h in hosts), hosts)
+            # both candidates returned: migrated sibling first, official
+            # config value as fallback (live for NA; NXDOMAIN elsewhere)
+            self.assertTrue(hosts and "ggpolarbear.com" in hosts[0], hosts)
+            self.assertTrue(any("ggblueshark.com" in h for h in hosts), hosts)
         finally:
             G._EXTRA_CONFIG.clear()
             G._EXTRA_CONFIG.update(saved)

@@ -2125,9 +2125,11 @@ _NLE_HOSTS_VERIFIED = ('SG', 'BD', 'IND', 'ID')
 
 
 def _network_log_hosts(region, server_url) -> list:
-    """Candidate data-upload bases, best first: the dedicated per-
-    region network_log_server from the live version config (pattern
-    fallback for any region when config is cold).
+    """Candidate data-upload bases, best first: the migrated
+    ggpolarbear sibling of the per-region network_log_server, then the
+    config value itself (live for unmigrated regions such as NA;
+    NXDOMAIN fast-fails harmlessly elsewhere). Pattern fallback for any
+    region when config is cold.
 
     Official-client rule (RCA §23, CONFIRMED §21.2): the upload URL is
     `config.NetworkLogServerAddr + Enum.ToString()` — the official client
@@ -2157,13 +2159,24 @@ def _network_log_hosts(region, server_url) -> list:
             nls = ''
     if not nls and region:
         nls = f'https://{region.lower()}network.ggblueshark.com/'
-    # Infra migration: every {region}network.ggblueshark.com name is
-    # NXDOMAIN (probed 2026-12-16) and ver.php still serves the dead
-    # URL; the ggpolarbear sibling is the live host —
-    # bdnetwork.ggpolarbear.com/NetworkLogEvent answers HTTP200.
+    # Infra migration is SPLIT per region (re-probed 2026-12-18,
+    # official-shaped POST with ReleaseVersion): BD's config name
+    # bdnetwork.ggblueshark.com is NXDOMAIN while its ggpolarbear
+    # sibling answers HTTP200; NA is the exact opposite —
+    # nanetwork.ggblueshark.com answers HTTP200 and nanetwork.
+    # ggpolarbear.com is NXDOMAIN (the old unconditional swap broke
+    # NA pre-login telemetry and the login guard withheld MajorLogin).
+    # Return BOTH candidates, migrated sibling first; network_log_event
+    # tries each until HTTP200, so every region reaches a live host.
     if 'ggblueshark.com' in nls:
-        nls = nls.replace('ggblueshark.com', 'ggpolarbear.com')
-    if nls:
+        sibling = str(nls).replace('ggblueshark.com',
+                                   'ggpolarbear.com').rstrip('/')
+        official = str(nls).rstrip('/')
+        if sibling:
+            hosts.append(sibling)
+        if official and official not in hosts:
+            hosts.append(official)
+    elif nls:
         hosts.append(str(nls).rstrip('/'))
     return hosts
 

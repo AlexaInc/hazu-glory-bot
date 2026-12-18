@@ -292,3 +292,30 @@ endpoint_map.py, tests/test_ob56_login_compat.py):**
   first-hand success evidence). The bot's own register+login still needs a
   user-run confirmation: `cd D:\Documents\hazu-glory-bot; git pull;
   python home_create.py`.
+
+
+## §33.1 — NLE region split + home_create BD default (2026-12-18 late)
+
+User's first run of the patched stack died at the pre-login telemetry
+guard, NOT at auth: `home_create.py` defaulted to region NA, whose
+telemetry host our blueshark→polarbear swap mapped to
+`nanetwork.ggpolarbear.com` (NXDOMAIN) → NLE failed → LOGIN-GUARD
+withheld MajorLogin (by design, §9 ban RCA). The third-party script has
+no NLE at all and defaults region BD — its 4/4 run was unaffected.
+
+Official-shaped POST probes (ReleaseVersion OB56 + Unity UA + JSON
+event body, 2026-12-18):
+| host | DNS | POST /NetworkLogEvent |
+|---|---|---|
+| bdnetwork.ggpolarbear.com (BD migrated) | ok | **200** |
+| nanetwork.ggblueshark.com (NA official config value) | ok | **200** |
+| nanetwork.ggpolarbear.com | NXDOMAIN | — |
+| bdnetwork.ggblueshark.com (BD config value) | NXDOMAIN | — |
+
+Fix: `_network_log_hosts` now returns BOTH candidates (migrated
+sibling first, official config value second) — the upload loop tries
+each until HTTP200, so BD and NA both reach a live host. The earlier
+"every ggblueshark name is NXDOMAIN" claim (2026-12-16 probe) was
+region-incomplete. `home_create.py` default region NA → **BD** (the
+proven stack; `HOME_REGION` override kept). Guard unchanged — it now
+simply gets a working host. Offline: pytest 214/214, unittest 161/161.
