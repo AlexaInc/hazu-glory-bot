@@ -127,7 +127,7 @@ check('hdr_contenttype_octet',
       h.get('Content-Type') == 'application/octet-stream',
       repr(h.get('Content-Type')))
 check('hdr_ua_format',
-      h.get('User-Agent', '').startswith('UnityPlayer/2018.4.12f1 '
+      h.get('User-Agent', '').startswith('UnityPlayer/2022.3.47f1 '
                                          '(UnityWebRequest/1.0, '
                                          'libcurl/8.5.0-DEV)'),
       repr(h.get('User-Agent')))

@@ -391,22 +391,21 @@ def bypass_human_reconnect_delay(attempt):
     if not (SAFE_PLAY_MODE and BYPASS_TIMING_JITTER):
         return min(attempt * 0.15, 0.5)
     return max(0.05, min(attempt * 0.15, 0.5) + random.uniform(-0.04, 0.08))
-GEN_uVer = '2018.4.12f1'
+GEN_uVer = '2022.3.47f1'
 GEN_GameVer = '1.135.4'  # current official remote_version (ver.php 2026-12-17)
 GEN_ReleaseVer = 'OB56'
 # Wire ReleaseVersion pin for loginbp/clientbp HTTP endpoints (mirrors
 # guest_generator.WIRE_RELEASE_VERSION): latest_release_version (OB56)
 # stays the payload/jwt claim value, but the request HEADER stays on the
-# proven-live OB55 route — the OB56 route answers 500 pre-content
-# (loginbp) / 401 'signature is invalid' (clientbp) for every request
-# we send (verified 2026-12-16/17).
-WIRE_RELEASE_VERSION = 'OB55'
+# OB56 on the wire (section 33): OB55 route removed 2026-12-18; the
+# old OB56-500s were a stale request-key artifact, not a route gate.
+WIRE_RELEASE_VERSION = 'OB56'
 GEN_UaUnity = f'UnityPlayer/{GEN_uVer} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)'
 GEN_Hkey = '2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3'
 GEN_Akey = GEN_Hkey.encode()
 GEN_SharedCookie = 'datadome=nmP601L~4DvFBNemgIhE2d3Y~tR68_GHUaV8WhUdKLhjg74S_YsRWpOCnYL8cNtz58Olr_SEm1GSttQImpJO1j15k2AGGY~bFDp0hfrk6p0Dv_JZSGXJUGhhY_QsQ~5H'
-GEN_UserAgents = ['GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.135.1 2019121489;)', 'GarenaMSDK/4.0.44(Samsung SM-M135F;Android 13;bn;BD;app 1.135.1 2019121489;)', 'GarenaMSDK/4.0.44(Realme RMX3630;Android 12;bn;BD;app 1.135.1 2019121489;)', 'GarenaMSDK/4.0.44(Vivo V2149;Android 13;en;BD;app 1.135.1 2019121489;)', 'GarenaMSDK/4.0.44(OnePlus CPH2411;Android 13;en;BD;app 1.135.1 2019121489;)']
-GEN_GgreBlob = bytes.fromhex('47475245010101006d020000b260ee08e1f86b4c57f9c70f86bba26ed5d1436bcf52e142db3249d905eded757764991ca31a8373cdd26eab91b80f3f1f6f262f4f10b895d7b6937ddba30a27197453890e9da49373f736c679b8254e2f8e1623e91084a5fdd5374fe478ff99e010834553fddeb0bec4018d142e49df9bb236675b67e852f92a43586f7a7d4d0d7a197a1d4da32714dab4d069ad53214e2c33b3877420a12459738c4c619cbd815fa878bbd104776bb3e1ac7818d5397b04a666ac57f682763ff2df31bc2f846ddc7904f3dce1bda0c4b01f9698e9166f98c84f92640abe3f6317834a42e5c12573b46842c1a6ea8fe6ca9c006dca48a2087e1f983dfb5692771e4a0b15b337ad669b1d08b40862b176bace5331b49a767375b1a8469012aa70a67b55fe71b72478201d0b3ac7269c064c960361e92ee7ba8a42cc6b582bf9b965fb388fa9172ad44c4b073ac23c02080a6bcd106b691ffdf4c7cf71e42f2063fcf196e9bddc5e85be1fe5048eb1b31b460efbb46d76195eef9904c4cba326f2e17ff51fec17dd965aa06dadd4ab07d6966e4a7c38e8afd66dfde56c872bb87516a8f7313c797e4d80e5ad4a5f7afad95c1e0449254adae052e71a3fb98399f93ab30848e0d23252dd45e6fd41bc5fa7303dfb846a8fd713a0032a0b0ae96dfba1bbe41d20abd8099e2cb7fccc329d25bd153029139ef05d090a5093ea557693c0a8d491395b8a23ca844b3887dd5dfc29ac06f4b9be87883a793211b973465e2644c4f5de02b8ab01571401203fc2740423826858cc6da0194c195d27aac4ec4b9d23d506c1501d06440aca3fc180926d75d4a004d3dff21eb4ea1e8c86e6c9627248eff953e1d192d5c8efc006a7e512388ef2ebdb72ee3ad42d719f28e8f994e12ebf4c79f2ffe3abd7408ccd2236a7b89b2606247a732c10c4')
+GEN_UserAgents = ['GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.135.1 2019121492;)', 'GarenaMSDK/4.0.44(Samsung SM-M135F;Android 13;bn;BD;app 1.135.1 2019121492;)', 'GarenaMSDK/4.0.44(Realme RMX3630;Android 12;bn;BD;app 1.135.1 2019121492;)', 'GarenaMSDK/4.0.44(Vivo V2149;Android 13;en;BD;app 1.135.1 2019121492;)', 'GarenaMSDK/4.0.44(OnePlus CPH2411;Android 13;en;BD;app 1.135.1 2019121492;)']
+GEN_GgreBlob = bytes.fromhex('4747524501010100790200000d06c15740cedbcaf4093f3de6f36bc422fcaac1edfaf5ee123f3623021f22d460b38d1a6039c4eb07e8db1f12500de4977b891ea3d538bf93ace5a079c8ac24a1b1da910fc6efb817a92055506d6227a97463010bfd9545008ad0253a48e2a2ddb2e22177573c7ae57be14989d27017019a435e2a31f3aaad3f26f520550e07e57e1be3c3bd20a127a363c2e5e7d64ae6885338d47250e82911b7c0d60ebfe2bf6a88d9dfced8632b4bee3255c0a82ab09f8b067de17d50750f5f9e81cb70e3ff36f97691a0932d469c3ba1c3cee98e770b61a3c9676837dc03ddf44e8eda525101f28a670e93a890eacb6d047651649954a6951860205cfcf29e1ebd2dc70a64aba96ffadff018e6a5c538e9f8b8e0e9646d7e044e871f7ffd04a7bd458afa65b5f8029451b27cd2d40bc139743462ab982d2c0ebaf3e0d4885b7d7191332d45920871eb12f6127b95a5830438eb0f9a9a9620362507506ca43fa46eb3acac0ec8cd89895f172a16b7313656411e38e0b536413c340836f649c9517c6f494b59e39c9db444573b870afc7aeb80c9caa37df649894c731b266beaaed578fefb6be1b1a6ffe5d3509829bcd1863682199fe0ad844bf718775d93c979693901d36755b266f0d56f395889bceaa6cce406c15b963b15e3832ce26d0c5873211dca4d6c7037084d1c18797c3fa82294ca20223da7d7d93aad92e8f19695c4a82cb24691dad3aa86f567618c4977cfdea0c88d100d488b60f2df6b36f879f2d17744268ae2eebf92fa5f1b7641d7f51750c3b7605798827df5863d5caf7827d27e82f544827d25f9f9496e1ed0ff97f306aa30dbfc4d44432f1660918c1bbe8bcb885d3b4e7a640609e2872894611f6bad92c9b9f3891573199234059725b776a2eb8e445b3f3cc9c59017a865f8fe1f1e7505ae62c4b26b5b099aaae2fdfff8d93a01')
 GEN_LoginDataApi = 'http://148.113.25.200:2849/getlogindata'
 
 def _gen_veraddr():
@@ -479,8 +478,8 @@ def _gen_f_bytes(f, b):
     return _gen_crvr(f << 3 | 2) + _gen_crvr(len(b)) + b
 
 def _gen_enaes(hex_data):
-    key = bytes([89, 103, 38, 116, 99, 37, 68, 69, 117, 104, 54, 37, 90, 99, 94, 56])
-    iv = bytes([54, 111, 121, 90, 68, 114, 50, 50, 69, 51, 121, 99, 104, 106, 77, 37])
+    key = bytes([52, 62, 33, 63, 68, 77, 70, 42, 52, 85, 43, 58, 84, 36, 46, 52])
+    iv = bytes([116, 114, 117, 49, 42, 101, 78, 33, 116, 73, 67, 46, 98, 125, 106, 126])
     cipher = AES.new(key, AES.MODE_CBC, iv)
     return cipher.encrypt(pad(bytes.fromhex(hex_data), AES.block_size)).hex()
 
@@ -490,14 +489,11 @@ def _gen_encode_open_id(open_id):
 
 def _gen_majreg(nick, access_tok, open_id, pwd, host, ob, device_id=None):
     Url = f'https://{host}/MajorRegister'
-    # Field contract = the capture-verified OB56 register set the
-    # generator's major_register sends live (2026-12-16): 4=region,
-    # 15=LANGUAGE (BD -> bn; the pre-OB56 "15=region" layout is
-    # obsolete), 16=using_version, 17=is_newbie_choice,
-    # 19=register_time (varint — NOT device_id), 20=current
-    # remote_version (the fetched `ob`, not a stale constant).
-    # GEN flow is BD-pinned (veraddr region=BD).
-    fields = {1: nick, 2: access_tok, 3: open_id, 4: 'BD', 5: 102000007, 6: 4, 7: 1, 13: 1, 14: _gen_encode_open_id(open_id), 15: REGION_LANG.get('BD', 'bn'), 16: 1, 17: 1, 19: int(time.time()), 20: str(ob or GEN_GameVer), 21: 1, 22: GEN_GgreBlob}
+    # Field contract = the set proven live 2026-12-18 (section 33):
+    # no 4/17/19, 16=using_version 3, 15=LANGUAGE (BD -> bn),
+    # 20=current remote_version (the fetched `ob`), 22=current
+    # FIELD_22 blob. GEN flow is BD-pinned (veraddr region=BD).
+    fields = {1: nick, 2: access_tok, 3: open_id, 5: 102000007, 6: 4, 7: 1, 13: 1, 14: _gen_encode_open_id(open_id), 15: REGION_LANG.get('BD', 'bn'), 16: 3, 20: str(ob or GEN_GameVer), 21: 1, 22: GEN_GgreBlob}
     body = b''
     for k, v in fields.items():
         if isinstance(v, int):
@@ -749,9 +745,9 @@ def optimize_udp_socket(sock):
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
     except Exception:
         pass
-headers = {'User-Agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip', 'Content-Type': 'application/x-www-form-urlencoded', 'X-Unity-Version': '2018.4.12f1', 'X-GA-SV': '1791861029', 'X-GA': 'v1 1', 'ReleaseVersion': WIRE_RELEASE_VERSION}
-AES_KEY = b'Yg&tc%DEuh6%Zc^8'
-AES_IV = b'6oyZDr22E3ychjM%'
+headers = {'User-Agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip', 'Content-Type': 'application/x-www-form-urlencoded', 'X-Unity-Version': '2022.3.47f1', 'X-GA-SV': str(int(time.time())), 'X-GA': 'v1 1', 'ReleaseVersion': WIRE_RELEASE_VERSION}
+AES_KEY = bytes([52, 62, 33, 63, 68, 77, 70, 42, 52, 85, 43, 58, 84, 36, 46, 52])
+AES_IV = bytes([116, 114, 117, 49, 42, 101, 78, 33, 116, 73, 67, 46, 98, 125, 106, 126])
 # UDP match-auth datagram (REF skilluse.build_auth_datagram): AES-128-CBC +
 # PKCS7 over the account JWT under a dedicated key; plaintext header is
 # cmd 0x65 + region byte + BE account_id + BE timestamp + BE length.
@@ -1846,7 +1842,7 @@ def start_match_team(account_id, key, iv, region='BD', mode=1, match_mode=1):
 def ready_for_game(uid, key, iv, region='BD'):
     cmd = _sq_prefix('05', region)
     return create_packet(create_proto({1: 15, 2: {1: int(uid), 2: 1}}).hex(), cmd, key, iv)
-REGION_PROFILES: Dict[str, Dict[str, Any]] = {'IND': {'pkg_name': 'com.garena.game.ffi', 'apk_hash': 'dd9d4c174e0472d34b7fd34bd5924bc9', 'app_dir': '/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==', 'lib_arch': 'arm64', 'lib_field_73': 3, 'lib_field_76': 3, 'cpu_arch_field_81': '64', 'cpu_details': 'ARM64 FP ASIMD AES | 2200 | 8', 'screen_w': 2340, 'screen_h': 1080, 'dpi': '295', 'mem_field_16': 5586, 'gpu_renderer': 'Mali-G57 MC2', 'gpu_version': 'OpenGL ES 3.2 v1.r38p1', 'model': 'samsung SM-A155F', 'os_version': 'Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)', 'carrier': 'airtel', 'net_type': 'CarrierDataNetwork', 'net_apn': 'airtel', 'net_gen': '4G', 'city': 'Coimbatore', 'state': 'TN', 'client_version_code': '2019121269', 'memory_sig_94': 'KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H', 'storage_95': 111207, 'hotfix_106': 'https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87', 'hotfix_hash_107': '1.6168622e0868ddbd', 'mem_60': 108009, 'mem_61': 3859, 'mem_62': 5023, 'mem_64': 3987, 'mem_65': 108009, 'mem_66': 3987, 'mem_67': 108009, 'field_70': 4, 'region_code_26': 'IND', 'field_104': 11921, 'default_client_version': '1.134.14', 'play_pkg': 'com.garena.game.ffi'}, 'DEFAULT': {'pkg_name': 'com.dts.freefireth', 'apk_hash': 'b8e0cd5e295eee42f5860d3c86e483dd', 'app_dir': '/data/app/~~yACsV8QOk9OexgajWQP30A==/com.dts.freefireth-Bi_wPVrrhYM2nYncc29q7Q==', 'lib_arch': 'arm', 'lib_field_73': 2, 'lib_field_76': 1, 'cpu_arch_field_81': '32', 'cpu_details': 'ARMv7 VFPv3 NEON | 2002 | 8', 'screen_w': 1672, 'screen_h': 750, 'dpi': '338', 'mem_field_16': 3702, 'gpu_renderer': 'Mali-G52', 'gpu_version': 'OpenGL ES 3.2 v1.r38p1-01bet0-mbs2v41_0.6d20ec041e51b2f2d25dfc265586ebe8', 'model': 'samsung SM-E135F', 'os_version': 'Android OS 14 / API-34 (UP1A.231005.007/E135FXXSEEZE2)', 'carrier': 'airtel', 'net_type': 'CarrierDataNetwork', 'net_apn': 'airtel', 'net_gen': 'Cellular', 'city': 'Khulna', 'state': 'D', 'client_version_code': '2019121489', 'memory_sig_94': 'KqsHT3Yeqo3RLRl8efNiL3aL/1SHwlSrtK0DwNAqdkNBQz70TeVy+icaIwuR3UK4b65Uf3IG5xBFEv0uu+jQZI+rOYCmNCsXjJT4QcZaYgoaaUGG', 'storage_95': 111107, 'hotfix_106': 'https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|6b2078db9d22dd98f8e9386a39af8462', 'hotfix_hash_107': 'c8e41b7a93f02d56e1a94c7b8203f5d1', 'mem_60': 52037, 'mem_61': 5355, 'mem_62': 3723, 'mem_64': 5483, 'mem_65': 52037, 'mem_66': 5483, 'mem_67': 52037, 'field_70': 2, 'region_code_26': 'ID', 'field_104': 53792, 'default_client_version': '1.135.4', 'play_pkg': 'com.dts.freefireth'}}
+REGION_PROFILES: Dict[str, Dict[str, Any]] = {'IND': {'pkg_name': 'com.garena.game.ffi', 'apk_hash': 'dd9d4c174e0472d34b7fd34bd5924bc9', 'app_dir': '/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==', 'lib_arch': 'arm64', 'lib_field_73': 3, 'lib_field_76': 3, 'cpu_arch_field_81': '64', 'cpu_details': 'ARM64 FP ASIMD AES | 2200 | 8', 'screen_w': 2340, 'screen_h': 1080, 'dpi': '295', 'mem_field_16': 5586, 'gpu_renderer': 'Mali-G57 MC2', 'gpu_version': 'OpenGL ES 3.2 v1.r38p1', 'model': 'samsung SM-A155F', 'os_version': 'Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)', 'carrier': 'airtel', 'net_type': 'CarrierDataNetwork', 'net_apn': 'airtel', 'net_gen': '4G', 'city': 'Coimbatore', 'state': 'TN', 'client_version_code': '2019121269', 'memory_sig_94': 'KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H', 'storage_95': 111207, 'hotfix_106': 'https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87', 'hotfix_hash_107': '1.6168622e0868ddbd', 'mem_60': 108009, 'mem_61': 3859, 'mem_62': 5023, 'mem_64': 3987, 'mem_65': 108009, 'mem_66': 3987, 'mem_67': 108009, 'field_70': 4, 'region_code_26': 'IND', 'field_104': 11921, 'default_client_version': '1.134.14', 'play_pkg': 'com.garena.game.ffi'}, 'DEFAULT': {'pkg_name': 'com.dts.freefireth', 'apk_hash': 'b8e0cd5e295eee42f5860d3c86e483dd', 'app_dir': '/data/app/~~yACsV8QOk9OexgajWQP30A==/com.dts.freefireth-Bi_wPVrrhYM2nYncc29q7Q==', 'lib_arch': 'arm', 'lib_field_73': 2, 'lib_field_76': 1, 'cpu_arch_field_81': '32', 'cpu_details': 'ARMv7 VFPv3 NEON | 2002 | 8', 'screen_w': 1672, 'screen_h': 750, 'dpi': '338', 'mem_field_16': 3702, 'gpu_renderer': 'Mali-G52', 'gpu_version': 'OpenGL ES 3.2 v1.r38p1-01bet0-mbs2v41_0.6d20ec041e51b2f2d25dfc265586ebe8', 'model': 'samsung SM-E135F', 'os_version': 'Android OS 14 / API-34 (UP1A.231005.007/E135FXXSEEZE2)', 'carrier': 'airtel', 'net_type': 'CarrierDataNetwork', 'net_apn': 'airtel', 'net_gen': 'Cellular', 'city': 'Khulna', 'state': 'D', 'client_version_code': '2019121492', 'memory_sig_94': 'KqsHT3Yeqo3RLRl8efNiL3aL/1SHwlSrtK0DwNAqdkNBQz70TeVy+icaIwuR3UK4b65Uf3IG5xBFEv0uu+jQZI+rOYCmNCsXjJT4QcZaYgoaaUGG', 'storage_95': 111107, 'hotfix_106': 'https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|6b2078db9d22dd98f8e9386a39af8462', 'hotfix_hash_107': 'c8e41b7a93f02d56e1a94c7b8203f5d1', 'mem_60': 52037, 'mem_61': 5355, 'mem_62': 3723, 'mem_64': 5483, 'mem_65': 52037, 'mem_66': 5483, 'mem_67': 52037, 'field_70': 2, 'region_code_26': 'ID', 'field_104': 53792, 'default_client_version': '1.135.4', 'play_pkg': 'com.dts.freefireth'}}
 
 def _get_region_profile(region: str) -> Dict[str, Any]:
     return REGION_PROFILES.get((region or 'ID').upper(), REGION_PROFILES['DEFAULT'])
@@ -1958,7 +1954,7 @@ def _build_real_login_fields(access_token, open_id, platform, client_version, de
             md = str(dev['model']).strip()
             f[25] = md if not br or md.lower().startswith(br.lower()) else f'{br} {md}'
     is_arm64 = 'ARM64' in str(f.get(15, '')).upper()
-    f.update({3: str(datetime.now())[:-7], 4: 'free fire', 5: 1 if plat_str in ('1', '4') else plat_int, 7: str(client_version or '1.132.21'), 11: 'CarrierDataNetwork', 19: (dev or {}).get('unique_device_id') or f'Google|{uuid.uuid4()}', 20: (dev or {}).get('client_ip') or '103.145.112.210', 21: lang_code, 22: str(open_id), 23: plat_str, 26: reg, 29: str(access_token), 30: 1, 42: 'Cellular', 73: 3 if is_arm64 else 2, 74: '/data/app/~~yACsV8QOk9OexgajWQP30A==/com.dts.freefireth-Bi_wPVrrhYM2nYncc29q7Q==/lib/' + ('arm64' if is_arm64 else 'arm'), 76: 1, 78: 3, 79: 2 if is_arm64 else 1, 81: '64' if is_arm64 else '32', 83: '2019121489', 86: 'OpenGLES2', 87: 8191, 88: plat_int, 92: random.randint(8000, 18000), 93: 'android', 95: 111107, 97: 1, 98: 1, 99: plat_str, 100: plat_str, 102: _FIELD_102_BYTES, 103: 1})
+    f.update({3: str(datetime.now())[:-7], 4: 'free fire', 5: 1 if plat_str in ('1', '4') else plat_int, 7: str(client_version or '1.132.21'), 11: 'CarrierDataNetwork', 19: (dev or {}).get('unique_device_id') or f'Google|{uuid.uuid4()}', 20: (dev or {}).get('client_ip') or '103.145.112.210', 21: lang_code, 22: str(open_id), 23: plat_str, 26: reg, 29: str(access_token), 30: 1, 42: 'Cellular', 73: 3 if is_arm64 else 2, 74: '/data/app/~~yACsV8QOk9OexgajWQP30A==/com.dts.freefireth-Bi_wPVrrhYM2nYncc29q7Q==/lib/' + ('arm64' if is_arm64 else 'arm'), 76: 1, 78: 3, 79: 2 if is_arm64 else 1, 81: '64' if is_arm64 else '32', 83: '2019121492', 86: 'OpenGLES2', 87: 8191, 88: plat_int, 92: random.randint(8000, 18000), 93: 'android', 95: 111107, 97: 1, 98: 1, 99: plat_str, 100: plat_str, 102: _FIELD_102_BYTES, 103: 1})
     # Server-side screen consistency check (verified live 2026-12-11): this
     # payload family (engine re-login / get_payload) is accepted ONLY with
     # the exact screen 1672x750 — 1666x750 and 1080x2400 were rejected with
@@ -2005,9 +2001,9 @@ async def build_majorlogin_payload(open_id, access_token, platform, client_versi
 
 async def gl_major_login(payload, login_url, release_version):
     url = f"{login_url.rstrip('/')}/MajorLogin"
-    # loginbp OB56 route = 500 pre-content; pin the live OB55 route
+    # ReleaseVersion follows WIRE_RELEASE_VERSION (OB56, section 33).
     # (caller passes the config-derived OB56 value).
-    req_headers = {'Host': 'loginbp.ppmainecoonghj.com', 'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip', 'Authorization': 'Bearer ', 'Content-Type': 'application/x-www-form-urlencoded', 'ReleaseVersion': WIRE_RELEASE_VERSION, 'User-Agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'X-GA': 'v1 1', 'X-GA-SV': str(int(time.time())), 'X-Unity-Version': '2018.4.12f1'}
+    req_headers = {'Host': 'loginbp.ppmainecoonghj.com', 'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip', 'Authorization': 'Bearer ', 'Content-Type': 'application/x-www-form-urlencoded', 'ReleaseVersion': WIRE_RELEASE_VERSION, 'User-Agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'X-GA': 'v1 1', 'X-GA-SV': str(int(time.time())), 'X-Unity-Version': '2022.3.47f1'}
     try:
         import aiohttp, ssl
         ssl_context = ssl.create_default_context()
@@ -2066,7 +2062,7 @@ async def gl_major_login(payload, login_url, release_version):
 async def gl_get_login_data(payload, jwt_token, server_url, release_version):
     url = f"{server_url.rstrip('/')}/GetLoginData"
     _host = server_url.replace('https://', '').replace('http://', '').split('/')[0] or 'clientbp.ppmainecoonghj.com'
-    hdrs = {'Host': _host, 'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip', 'Authorization': f'Bearer {jwt_token}', 'Content-Type': 'application/x-www-form-urlencoded', 'ReleaseVersion': WIRE_RELEASE_VERSION, 'User-Agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'X-GA': 'v1 1', 'X-GA-SV': str(int(time.time())), 'X-Unity-Version': '2018.4.12f1'}
+    hdrs = {'Host': _host, 'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip', 'Authorization': f'Bearer {jwt_token}', 'Content-Type': 'application/x-www-form-urlencoded', 'ReleaseVersion': WIRE_RELEASE_VERSION, 'User-Agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'X-GA': 'v1 1', 'X-GA-SV': str(int(time.time())), 'X-Unity-Version': '2022.3.47f1'}
     try:
         import aiohttp, ssl
         ssl_ctx = ssl.create_default_context()
@@ -2552,7 +2548,7 @@ async def send_ping(account_id, token, release_version, ping_url=None):
         release_version = str(release_version or '').strip() or GEN_ReleaseVer
         # loginbp/Ping routes by ReleaseVersion like MajorLogin — pin the
         # live OB55 route regardless of the config-derived caller value.
-        hdrs = {'accept': '*/*', 'accept-encoding': 'deflate, gzip', 'authorization': f'Bearer {token}', 'content-type': 'application/x-www-form-urlencoded', 'releaseversion': WIRE_RELEASE_VERSION, 'user-agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'x-ga': 'v1 1', 'x-unity-version': '2018.4.12f1'}
+        hdrs = {'accept': '*/*', 'accept-encoding': 'deflate, gzip', 'authorization': f'Bearer {token}', 'content-type': 'application/x-www-form-urlencoded', 'releaseversion': WIRE_RELEASE_VERSION, 'user-agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'x-ga': 'v1 1', 'x-unity-version': '2022.3.47f1'}
         r = await client.post(str(ping_url or PING_URL), headers=hdrs, content=payload, timeout=PING_TIMEOUT)
         return r.status_code == 200
     except Exception:
@@ -3108,7 +3104,7 @@ def _sync_decode_packet(packet, key, mask=None, needed_cmds=None):
 async def decode_packet(packet, key, mask=None):
     return _sync_decode_packet(packet, key, mask=mask)
 
-async def build_match_startup_packets(token, udp_key, match_code, account_id, block_val, server_ip='', region='ID', client_version='1.132.21', client_version_code='2019121489', access_token='', mode_id=BR_MODE_ID, map_id=BR_MAP_ID, match_mode_id=None):
+async def build_match_startup_packets(token, udp_key, match_code, account_id, block_val, server_ip='', region='ID', client_version='1.132.21', client_version_code='2019121492', access_token='', mode_id=BR_MODE_ID, map_id=BR_MAP_ID, match_mode_id=None):
     """Build the BR cmd-447/448 join pair.
 
     ``match_mode_id`` is the found-frame assignment (r5 field 8):
@@ -3297,7 +3293,7 @@ def _cs_split_token(token):
 
 def build_join_info_head(account_id, game_mode=15, match_mode=1, map_id=1,
                          country="IN", client_version="1.132.9",
-                         client_version_code="2019121489",
+                         client_version_code="2019121492",
                          client_url=("csoversea.stronghold.freefiremobile.com;"
                                      "0.0.0.0;34.126.76.45;34.87.177.14;"
                                      "34.87.170.230;35.185.183.57"),
@@ -3339,7 +3335,7 @@ _cs_long_join_head = build_join_info_head
 async def build_cs_long_join_packets(token, udp_key, match_code, account_id,
                                      block_val=0, region='BD',
                                      client_version='1.132.21',
-                                     client_version_code='2019121489',
+                                     client_version_code='2019121492',
                                      match_mode=2, game_mode=15, map_id=1,
                                      server_ip=''):
     """Byte-exact mirror of reference skilluse.build_join_match_startup:
@@ -3357,7 +3353,7 @@ async def build_cs_long_join_packets(token, udp_key, match_code, account_id,
     body = bytearray(build_join_info_head(
         account_id, game_mode=game_mode, match_mode=match_mode, map_id=map_id,
         country=region or 'BD', client_version=client_version or '1.132.21',
-        client_version_code=client_version_code or '2019121489',
+        client_version_code=client_version_code or '2019121492',
         match_id=int(block_val or 0),
         client_ip=(server_ip.split(':')[0] if server_ip else '')))
     _cs_put_string(body, part2)
@@ -5324,7 +5320,7 @@ async def join_clan(jwt_token, clan_id, region_hint=None, server_url=None):
             return (False, 'payload build failed')
         # clientbp routes by ReleaseVersion: OB56 = 401 'signature is
         # invalid' (the [CLAN]401 storm); OB55 = the live route.
-        hdrs = {'Expect': '100-continue', 'Authorization': f'Bearer {jwt_token}', 'X-Unity-Version': '2018.4.12f1', 'X-GA': 'v1 1', 'ReleaseVersion': WIRE_RELEASE_VERSION, 'Content-Type': 'application/octet-stream', 'User-Agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Host': base_url.replace('https://', '').split('/')[0], 'Connection': 'Keep-Alive', 'Accept-Encoding': 'gzip'}
+        hdrs = {'Expect': '100-continue', 'Authorization': f'Bearer {jwt_token}', 'X-Unity-Version': '2022.3.47f1', 'X-GA': 'v1 1', 'ReleaseVersion': WIRE_RELEASE_VERSION, 'Content-Type': 'application/octet-stream', 'User-Agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Host': base_url.replace('https://', '').split('/')[0], 'Connection': 'Keep-Alive', 'Accept-Encoding': 'gzip'}
         r = await client.post(base_url.rstrip('/') + '/RequestJoinClan', headers=hdrs, content=payload, timeout=15.0)
         print_info(f'[CLAN] Join status: {r.status_code} | Region: {region} | Host: {base_url}')
         if r.status_code == 200:
@@ -6934,7 +6930,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                         _mm = 6 if _csm == 'long6' else (cs_mm or 1)
                                         _gm = cs_gm or 15
                                         _mp = cs_map or 1
-                                        _vcode = (REGION_PROFILES.get(account_region or '', REGION_PROFILES.get('DEFAULT', {})).get('client_version_code') or '2019121489')
+                                        _vcode = (REGION_PROFILES.get(account_region or '', REGION_PROFILES.get('DEFAULT', {})).get('client_version_code') or '2019121492')
                                         thunder, sharma = await build_cs_long_join_packets(token, udp_key, match_code, effective, block_val or 0, region=account_region or 'BD', client_version=client_version, client_version_code=_vcode, match_mode=_mm, game_mode=_gm, map_id=_mp, server_ip=str(server_ip_port or ''))
                                         print_info(f'[CS-JOIN] {uid_str} variant={_csm} room={match_code} gm={_gm} mm={_mm} map={_mp} (frame f5.7/f5.8/f5.6: {cs_gm}/{cs_mm}/{cs_map})')
                                     else:
@@ -7500,7 +7496,7 @@ async def run_account_worker(ad, label, group_id=None, clan_id=None):
                     try:
                         _url = f"{ad['server_url'].rstrip('/')}/ConfirmFriendRequest"
                         _pl = bytes.fromhex(encrypt_api(create_proto({'1': int(USER_GAME_UID), '2': int(acc_id)}).hex()))
-                        _hd = {'authorization': f"Bearer {ad['token']}", 'host': ad['server_url'].replace('https://', '').split('/')[0], 'x-ga': 'v1 1', 'content-type': 'application/x-www-form-urlencoded', 'accept-encoding': 'deflate, gzip', 'releaseversion': WIRE_RELEASE_VERSION, 'user-agent': 'UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'accept': '*/*', 'x-unity-version': '2018.4.12f1'}
+                        _hd = {'authorization': f"Bearer {ad['token']}", 'host': ad['server_url'].replace('https://', '').split('/')[0], 'x-ga': 'v1 1', 'content-type': 'application/x-www-form-urlencoded', 'accept-encoding': 'deflate, gzip', 'releaseversion': WIRE_RELEASE_VERSION, 'user-agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'accept': '*/*', 'x-unity-version': '2022.3.47f1'}
                         await client.post(_url, headers=_hd, content=_pl, timeout=8.0)
                     except Exception:
                         pass

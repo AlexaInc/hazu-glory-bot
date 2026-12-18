@@ -3,20 +3,21 @@
 
 Root causes this suite locks down (OB56_REVERSAL_NOTES.md §30/§31):
 
-1. Wire ReleaseVersion pins: loginbp/clientbp ROUTE by the ReleaseVersion
-   header — the config's latest_release_version (OB56) answers 500
-   pre-content (loginbp) / 401 'signature is invalid' (clientbp), while
-   the OB55 route is the proven-live pipeline. Every login-family caller
-   must send WIRE_RELEASE_VERSION ("OB55") regardless of the
-   config-derived value it was handed.
+1. Wire ReleaseVersion: loginbp/clientbp ROUTE by the ReleaseVersion
+   header. Section 33 (2026-12-18) overturned §30/§31: the "OB56 answers
+   500" era was a stale request-key artifact (request key rotated with
+   client 1.135.2/3), and OB55 has since been permanently removed
+   (route-level 503). With the current key OB56 answers the app layer
+   directly. Every login-family caller must send
+   WIRE_RELEASE_VERSION ("OB56").
 2. Version configuration: offline fallbacks must claim the verified
    current official values (remote_version 1.135.4, latest_release
    OB56) — never retired lines (1.132.21 / 1.134.21).
-3. Serialization: the capture-verified MajorRegister field contract
-   (4=region, 15=LANGUAGE, 17=is_newbie_choice, 19=register_time varint,
-   20=client_version, 10/18 unset) and the MajorLogin payload contract
-   (field7=game_version, field20=config client_ip, field107=vercfg_sign,
-   screen pin 1666x750).
+3. Serialization: the proven-2026-12-18 MajorRegister field contract
+   (no 4/17/19, 15=LANGUAGE, 16=using_version 3, 20=client_version,
+   10/18 unset) and the MajorLogin payload contract (field7=game_version,
+   field20=config client_ip, field107=static vercfg, FIELD_22 paired
+   with screen 1672x750).
 4. Endpoint selection: NLE uploads go to the live ggpolarbear host
    (ver.php still serves the dead ggblueshark name), MajorLogin on
    loginbp, ChooseRegion tries the clientbp sibling first.
@@ -153,8 +154,8 @@ def _pb_str(tag: int, s: str) -> bytes:
 # ------------------------------------------------- 1. wire ReleaseVersion
 
 class TestWireReleaseVersionPins(unittest.TestCase):
-    """Every loginbp/clientbp endpoint must send OB55 on the wire even
-    when the caller hands in the config-derived OB56 value."""
+    """Every loginbp/clientbp endpoint must send OB56 on the wire (the
+    caller's claim value stays a claim; section 33 killed the OB55 pin)."""
 
     def setUp(self):
         self._saved = []
@@ -166,9 +167,9 @@ class TestWireReleaseVersionPins(unittest.TestCase):
     def _save(self, obj, name):
         self._saved.append((obj, name, getattr(obj, name)))
 
-    def test_constants_are_ob55(self):
-        self.assertEqual(G.WIRE_RELEASE_VERSION, "OB55")
-        self.assertEqual(E.WIRE_RELEASE_VERSION, "OB55")
+    def test_constants_are_ob56(self):
+        self.assertEqual(G.WIRE_RELEASE_VERSION, "OB56")
+        self.assertEqual(E.WIRE_RELEASE_VERSION, "OB56")
 
     def test_major_register_header_pinned(self):
         fake = _RecordingSession(post_resp=_FakeResp(200))
@@ -179,7 +180,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         self.assertIsNotNone(out)
         self.assertEqual(len(fake.calls), 1)
         h = fake.calls[0]["headers"]
-        self.assertEqual(h.get("ReleaseVersion"), "OB55")
+        self.assertEqual(h.get("ReleaseVersion"), "OB56")
 
     def test_major_login_header_pinned(self):
         jwt = "eyJhbGciOiJIUzI1NiJ9." + "x" * 60 + ".sigpart"
@@ -190,7 +191,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
                               "OB56")
         self.assertTrue(out and (("8" in out) or (8 in out)))
         h = fake.calls[0]["headers"]
-        self.assertEqual(h.get("ReleaseVersion"), "OB55")
+        self.assertEqual(h.get("ReleaseVersion"), "OB56")
 
     def test_choose_region_header_pinned_and_host_order(self):
         fake = _RecordingSession(post_resp=_FakeResp(400, b"BR_ACCOUNT_UPDATE_REGION_FAILED\n"))
@@ -203,7 +204,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         self.assertIn("clientbp.ppmainecoonghj.com", urls[0])
         self.assertIn("loginbp.ppmainecoonghj.com", urls[1])
         for c in fake.calls:
-            self.assertEqual(c["headers"].get("ReleaseVersion"), "OB55")
+            self.assertEqual(c["headers"].get("ReleaseVersion"), "OB56")
 
     def test_choose_newbie_choice_header_pinned(self):
         fake = _RecordingSession(post_resp=_FakeResp(200))
@@ -211,14 +212,14 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         ok = api.choose_newbie_choice("at-1", "jwt-token",
                                       "https://loginbp.ppmainecoonghj.com/", "OB56")
         self.assertTrue(ok)
-        self.assertEqual(fake.calls[0]["headers"].get("ReleaseVersion"), "OB55")
+        self.assertEqual(fake.calls[0]["headers"].get("ReleaseVersion"), "OB56")
 
     def test_get_login_data_header_pinned(self):
         fake = _RecordingSession(post_resp=_FakeResp(404, b"nope"))
         api = G.GarenaClient(session=fake)
         api.get_login_data(b"p", "jwt-token",
                            "https://clientbp.ppmainecoonghj.com", "OB56")
-        self.assertEqual(fake.calls[0]["headers"].get("ReleaseVersion"), "OB55")
+        self.assertEqual(fake.calls[0]["headers"].get("ReleaseVersion"), "OB56")
 
     def test_post_clientbp_header_pinned(self):
         fake = _RecordingSession(post_resp=_FakeResp(200))
@@ -227,7 +228,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
                                            "https://clientbp.ppmainecoonghj.com",
                                            "OB56")
         self.assertTrue(ok)
-        self.assertEqual(fake.calls[0]["headers"].get("ReleaseVersion"), "OB55")
+        self.assertEqual(fake.calls[0]["headers"].get("ReleaseVersion"), "OB56")
 
     def test_engine_send_majorlogin_pinned(self):
         fake = _RecordingAsyncClient(post_resp=_FakeAsyncResp(500, b"x" * 64 + b"\n"))
@@ -237,7 +238,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
                                             "https://loginbp.ppmainecoonghj.com/"))
         self.assertIsNone(out)
         h = fake.calls[0]["headers"]
-        self.assertEqual(h.get("ReleaseVersion"), "OB55")
+        self.assertEqual(h.get("ReleaseVersion"), "OB56")
         self.assertIn("HTTP 500", E.LAST_LOGIN_ERROR)
 
     def test_engine_send_getlogin_pinned(self):
@@ -252,7 +253,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
                                           "OB56"))
         self.assertIsNotNone(out)
         h = fake.calls[0]["headers"]
-        self.assertEqual(h.get("ReleaseVersion"), "OB55")
+        self.assertEqual(h.get("ReleaseVersion"), "OB56")
 
     def test_engine_send_ping_pinned(self):
         fake = _RecordingAsyncClient(post_resp=_FakeAsyncResp(200, b"ok"))
@@ -261,7 +262,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         ok = asyncio.run(E.send_ping("19464705053", "jwt", "OB56"))
         self.assertTrue(ok)
         h = fake.calls[0]["headers"]
-        self.assertEqual(h.get("releaseversion"), "OB55")
+        self.assertEqual(h.get("releaseversion"), "OB56")
 
     def test_engine_join_clan_pinned(self):
         fake = _RecordingAsyncClient(post_resp=_FakeAsyncResp(200, b"ok"))
@@ -271,7 +272,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
                                           server_url="https://clientbp.ppmainecoonghj.com"))
         self.assertTrue(ok, err)
         h = fake.calls[0]["headers"]
-        self.assertEqual(h.get("ReleaseVersion"), "OB55")
+        self.assertEqual(h.get("ReleaseVersion"), "OB56")
 
     def test_engine_gen_majreg_pinned_and_fields(self):
         saved_post = E.requests.post
@@ -290,22 +291,22 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         finally:
             E.requests.post = saved_post
         self.assertIn("/MajorRegister", captured["url"])
-        self.assertEqual(captured["headers"].get("ReleaseVersion"), "OB55")
+        self.assertEqual(captured["headers"].get("ReleaseVersion"), "OB56")
         fields = _decrypt_fields(captured["data"])
-        # capture-verified contract: 4=region, 15=language (BD -> bn),
-        # 17=is_newbie_choice, 19=register_time varint, 20=fetched ob
-        self.assertEqual(str(_fget(fields, 4)), "BD")
+        # proven-2026-12-18 contract (§33): no 4/17/19, 16=3,
+        # 15=language (BD -> bn), 20=fetched ob
+        self.assertIsNone(_fget(fields, 4))
         self.assertEqual(str(_fget(fields, 15)), "bn")
-        self.assertEqual(_fget(fields, 17), 1)
-        self.assertIsInstance(_fget(fields, 19), int)
-        self.assertGreater(_fget(fields, 19), 1700000000)
+        self.assertEqual(_fget(fields, 16), 3)
+        self.assertIsNone(_fget(fields, 17))
+        self.assertIsNone(_fget(fields, 19))
         self.assertEqual(str(_fget(fields, 20)), "9.9.9-test")
 
     def test_app_source_has_no_unpinned_ob56_wire(self):
         with open(os.path.join(os.path.dirname(os.path.dirname(
                 os.path.abspath(__file__))), "app.py"), encoding="utf-8") as fh:
             src = fh.read()
-        self.assertIn('WIRE_RELEASE_VERSION = "OB55"', src)
+        self.assertIn('WIRE_RELEASE_VERSION = "OB56"', src)
         self.assertNotIn('"ReleaseVersion": "OB56"', src)
         self.assertNotIn('"ReleaseVersion": release_version', src)
 
@@ -315,7 +316,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         self.assertNotIn("'ReleaseVersion': 'OB56'", src)
         self.assertNotIn("'releaseversion': release_version", src)
         self.assertNotIn("'ReleaseVersion': GEN_ReleaseVer", src)
-        self.assertIn("WIRE_RELEASE_VERSION = 'OB55'", src)
+        self.assertIn("WIRE_RELEASE_VERSION = 'OB56'", src)
 
     def test_generator_source_pinned_and_no_retired_versions(self):
         with open(G.__file__, encoding="utf-8") as fh:
@@ -323,7 +324,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         # executable lines only — historical comments may name old versions
         code = "".join(l for l in lines
                        if not l.lstrip().startswith("#"))
-        self.assertIn('WIRE_RELEASE_VERSION = "OB55"', "".join(lines))
+        self.assertIn('WIRE_RELEASE_VERSION = "OB56"', "".join(lines))
         self.assertNotIn("1.132.21", code)
         self.assertNotIn("1.134.21", code)
 
@@ -466,12 +467,11 @@ class TestRegisterSchema(unittest.TestCase):
         self.assertIsNotNone(out)
         fields = _decrypt_fields(fake.calls[0]["data"])
         self.assertEqual(_fget(fields, 1), "HZUSCHEMA")
-        self.assertEqual(str(_fget(fields, 4)), "BD")            # region
+        self.assertIsNone(_fget(fields, 4))                      # region dropped (§33)
         self.assertEqual(str(_fget(fields, 15)), "bn")           # LANGUAGE
-        self.assertEqual(_fget(fields, 16), 1)
-        self.assertEqual(_fget(fields, 17), 1)                   # is_newbie_choice
-        self.assertIsInstance(_fget(fields, 19), int)            # register_time
-        self.assertGreater(_fget(fields, 19), 1700000000)
+        self.assertEqual(_fget(fields, 16), 3)                   # using_version=3 (§33)
+        self.assertIsNone(_fget(fields, 17))                     # is_newbie dropped (§33)
+        self.assertIsNone(_fget(fields, 19))                     # register_time dropped (§33)
         self.assertEqual(str(_fget(fields, 20)), "1.135.4")      # client_version
         self.assertEqual(_fget(fields, 21), 1)
         self.assertIsNone(_fget(fields, 10))                     # editor key unset
@@ -490,12 +490,11 @@ class TestRegisterSchema(unittest.TestCase):
             self.assertEqual(str(_fget(fields, 7)), "1.135.4")   # game_version
             self.assertEqual(str(_fget(fields, 20)), "198.51.100.7")
             self.assertEqual(str(_fget(fields, 26)), "BD")
-            self.assertEqual(_fget(fields, 12), 1666)            # screen pin
+            self.assertEqual(_fget(fields, 12), 1672)            # §33 FIELD_22 pair screen
             self.assertEqual(_fget(fields, 13), 750)
-            self.assertEqual(str(_fget(fields, 107)), "1.0123456789abcdef")
+            self.assertEqual(str(_fget(fields, 107)), "1.caeafc5795425ebd")  # static §33
             self.assertEqual(str(_fget(fields, 57)),
-                             __import__("hashlib").md5(
-                                 b"Google|schema-test").hexdigest())
+                             "7428b253defc164018c604a1ebbfebdf")  # static §33
         finally:
             G._EXTRA_CONFIG.clear()
             G._EXTRA_CONFIG.update(saved_extra)
@@ -567,7 +566,7 @@ class TestErrorHandling(unittest.TestCase):
                               "OB56", retries=1)
         self.assertIsNone(out)
         self.assertIn("route gate", api.last_error)
-        self.assertIn("OB55", api.last_error)
+        self.assertIn("OB56", api.last_error)
 
     def test_engine_majorlogin_gate_sets_last_error(self):
         gate = b"\xa5\x8d" + b"\x00" * 62 + b"\x0a"
@@ -702,14 +701,14 @@ class TestOfficialConfigContract(unittest.TestCase):
         self.assertEqual(G.Config.URL_MAJOR_REGISTER,
                          "https://loginbp.ppmainecoonghj.com/MajorRegister")
         self.assertEqual(G.Config.RELEASE_VER, "OB56")          # claim value
-        self.assertEqual(G.WIRE_RELEASE_VERSION, "OB55")        # legacy wire
+        self.assertEqual(G.WIRE_RELEASE_VERSION, "OB56")        # wire (§33)
         self.assertEqual(G.DEFAULT_VERCFG_SIGN, "1.ca0297f5195a4bdf")
 
     def test_engine_selected_endpoints_and_versions(self):
         self.assertEqual(E.DEFAULT_VERCFG_SIGN, "1.ca0297f5195a4bdf")
         self.assertEqual(E.GEN_GameVer, "1.135.4")
         self.assertIn("loginbp.ppmainecoonghj.com", E.PING_URL)
-        self.assertEqual(E.WIRE_RELEASE_VERSION, "OB55")
+        self.assertEqual(E.WIRE_RELEASE_VERSION, "OB56")
 
     def test_nle_config_host_is_rewritten(self):
         # config still serves the dead ggblueshark name; the rewrite is

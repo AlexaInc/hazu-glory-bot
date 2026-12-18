@@ -126,8 +126,8 @@ TEAM_FINAL_WAIT = 0.1
 TEAM_READY_DELAY = 0.1
 
 # AES & Keystreams
-AES_KEY = bytes([89, 103, 38, 116, 99, 37, 68, 69, 117, 104, 54, 37, 90, 99, 94, 56])
-AES_IV = bytes([54, 111, 121, 90, 68, 114, 50, 50, 69, 51, 121, 99, 104, 106, 77, 37])
+AES_KEY = bytes([52, 62, 33, 63, 68, 77, 70, 42, 52, 85, 43, 58, 84, 36, 46, 52])
+AES_IV = bytes([116, 114, 117, 49, 42, 101, 78, 33, 116, 73, 67, 46, 98, 125, 106, 126])
 KEYSTREAM = bytes([
     0x30, 0x30, 0x30, 0x32, 0x30, 0x31, 0x37, 0x30, 0x30, 0x30, 0x30, 0x30, 0x32, 0x30, 0x31, 0x37,
     0x30, 0x30, 0x30, 0x30, 0x30, 0x32, 0x30, 0x31, 0x37, 0x30, 0x30, 0x30, 0x30, 0x30, 0x32, 0x30
@@ -214,7 +214,7 @@ PLAYER_ENVS = {
         "processor_details": "AMD Ryzen 5 5600X 6-Core Processor | 3700 | 12",
         # Screen pinned to the guest-family value 1666x750 at login-build
         # time (server check in guest_generator.build_login_and_data_payloads).
-        "screen_width": 1666, "screen_height": 750, "screen_dpi": "400", "memory": 8192,
+        "screen_width": 1672, "screen_height": 750, "screen_dpi": "400", "memory": 8192,
     },
     "tablet": {
         "label": "Tablet", "short": "TAB",
@@ -222,7 +222,7 @@ PLAYER_ENVS = {
         "gpu_renderer": "Adreno (TM) 730", "gpu_version": "OpenGL ES 3.2",
         "system_software": "Android OS 14 / API-34 (UP1A.231005.007)",
         "processor_details": "ARM64 FP ASIMD AES | 2800 | 8",
-        "screen_width": 1666, "screen_height": 750, "screen_dpi": "320", "memory": 8192,
+        "screen_width": 1672, "screen_height": 750, "screen_dpi": "320", "memory": 8192,
     },
     "mobile": {
         "label": "Mobile", "short": "PHONE",
@@ -230,7 +230,7 @@ PLAYER_ENVS = {
         "gpu_renderer": "Mali-G52", "gpu_version": "OpenGL ES 3.2 v1.r38p1",
         "system_software": "Android OS 14 / API-34 (UP1A.231005.007)",
         "processor_details": "ARMv7 VFPv3 NEON | 2002 | 8",
-        "screen_width": 1666, "screen_height": 750, "screen_dpi": "338", "memory": 3702,
+        "screen_width": 1672, "screen_height": 750, "screen_dpi": "338", "memory": 3702,
     },
 }
 DEFAULT_ENV = "mobile"
@@ -1408,9 +1408,9 @@ def _create_clan_payload(clan_id: str) -> Optional[bytes]:
 # Wire ReleaseVersion pin for loginbp/clientbp (mirrors
 # guest_generator.WIRE_RELEASE_VERSION): the config latest_release_
 # version (OB56) stays the payload/jwt claim value, but the request
-# HEADER stays on the proven-live OB55 route — the OB56 route answers
-# 500 pre-content (loginbp) / 401 'signature is invalid' (clientbp).
-WIRE_RELEASE_VERSION = "OB55"
+# HEADER ReleaseVersion: OB56 (section 33 - OB55 route removed
+# 2026-12-18; the old OB56-500s were a stale request-key artifact).
+WIRE_RELEASE_VERSION = "OB56"
 
 
 async def join_clan(jwt_token: str, clan_id: str, region: str = "BD", server_url: Optional[str] = None) -> Tuple[bool, str]:
@@ -1423,7 +1423,7 @@ async def join_clan(jwt_token: str, clan_id: str, region: str = "BD", server_url
         hdrs = {
             "Expect": "100-continue",
             "Authorization": f"Bearer {jwt_token}",
-            "X-Unity-Version": "2018.4.12f1",
+            "X-Unity-Version": "2022.3.47f1",
             "X-GA": "v1 1",
             "ReleaseVersion": WIRE_RELEASE_VERSION,
             "Content-Type": "application/octet-stream",
@@ -1548,7 +1548,7 @@ async def build_match_startup_packets(token: str, udp_key: str, match_code: Any,
     mid = bytes.fromhex("0000000001000102030101") + await has_ssan_zig(len(reg)) + reg.encode()
     mid += bytes.fromhex("0001030001000004")
     mid += await has_ssan_zig(len(client_version)) + client_version.encode()
-    mid += await has_ssan_zig(len("2019121489")) + b"2019121489"
+    mid += await has_ssan_zig(len("2019121492")) + b"2019121492"
     mid += csoversea_block
     clean_ip = server_ip.split(":")[0] if server_ip else "0.0.0.0"
     mid += await has_ssan_zig(len(clean_ip)) + clean_ip.encode()
@@ -1765,13 +1765,13 @@ async def gl_major_login(payload: bytes, login_url: str, release_version: str) -
         "Accept-Encoding": "deflate, gzip",
         "Authorization": "Bearer ",
         "Content-Type": "application/x-www-form-urlencoded",
-        # loginbp routes by ReleaseVersion: pin the live OB55 route
+        # ReleaseVersion follows WIRE_RELEASE_VERSION (OB56, section 33).
         # (the caller's release_version stays the config claim value).
         "ReleaseVersion": WIRE_RELEASE_VERSION,
-        "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+        "User-Agent": "UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
         "X-GA": "v1 1",
         "X-GA-SV": str(int(time.time())),
-        "X-Unity-Version": "2018.4.12f1",
+        "X-Unity-Version": "2022.3.47f1",
     }
     _BAN_STATUS = {2, 3, 8, 9, 10, 14, 15}
     _BAN_WORDS = ("protection bypass", "ban", "suspend", "frozen", "freeze", "terminated", "block", "disabled", "restricted")
@@ -1832,12 +1832,12 @@ async def gl_get_login_data(payload: bytes, jwt_token: str, server_url: str, rel
         "Accept-Encoding": "deflate, gzip",
         "Authorization": f"Bearer {jwt_token}",
         "Content-Type": "application/x-www-form-urlencoded",
-        # clientbp routes by ReleaseVersion: pin the live OB55 route.
+        # ReleaseVersion follows WIRE_RELEASE_VERSION (OB56, section 33).
         "ReleaseVersion": WIRE_RELEASE_VERSION,
-        "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+        "User-Agent": "UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
         "X-GA": "v1 1",
         "X-GA-SV": str(int(time.time())),
-        "X-Unity-Version": "2018.4.12f1",
+        "X-Unity-Version": "2022.3.47f1",
     }
     try:
         ssl_ctx = ssl.create_default_context()
@@ -4091,7 +4091,7 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
             if True:
                 for tok, base_url, srv_t in cands[:4]:
                     hdrs = {
-                        "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+                        "User-Agent": "UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
                         "Accept": "*/*",
                         "Accept-Encoding": "deflate, gzip",
                         "Authorization": f"Bearer {tok}",
@@ -4099,7 +4099,7 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
                         "X-GA": "v1 1",
                         "X-GA-SV": str(srv_t if srv_t > 0 else int(now)),
                         "ReleaseVersion": WIRE_RELEASE_VERSION,
-                        "X-Unity-Version": "2018.4.12f1",
+                        "X-Unity-Version": "2022.3.47f1",
                         "Host": base_url.replace("https://", "").replace("http://", "").split("/")[0],
                     }
                     try:

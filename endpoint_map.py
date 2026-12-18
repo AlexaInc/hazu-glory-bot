@@ -44,13 +44,13 @@ PATHS = [
 
 def classify(host, path, rv):
     hdr = {
-        "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, "
+        "User-Agent": "UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, "
                       "libcurl/8.5.0-DEV)",
         "Content-Type": "application/x-www-form-urlencoded",
         "ReleaseVersion": rv,
         "X-GA": "v1 1",
         "X-GA-SV": "1.135.4" if rv == "OB56" else str(int(time.time())),
-        "X-Unity-Version": "2018.4.12f1",
+        "X-Unity-Version": "2022.3.47f1",
     }
     url = f"https://{host}{path}"
     try:

@@ -45,16 +45,16 @@ class Config:
     API_HEX_KEY = "2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3"
     API_SECRET_KEY = "2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3"
 
-    AES_KEY = bytes([89, 103, 38, 116, 99, 37, 68, 69, 117, 104, 54, 37, 90, 99, 94, 56])
-    AES_IV = bytes([54, 111, 121, 90, 68, 114, 50, 50, 69, 51, 121, 99, 104, 106, 77, 37])
+    AES_KEY = bytes([52, 62, 33, 63, 68, 77, 70, 42, 52, 85, 43, 58, 84, 36, 46, 52])
+    AES_IV = bytes([116, 114, 117, 49, 42, 101, 78, 33, 116, 73, 67, 46, 98, 125, 106, 126])
 
     CLIENT_SECRET = "2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3"
     APP_ID = 100067
     RELEASE_VER = "OB56"
-    GAME_VERSION = "1.135.1"
-    GAME_VERSION_CODE = "2019121489"
+    GAME_VERSION = "1.135.2"
+    GAME_VERSION_CODE = "2019121492"
     GA_SV = "1794926872"
-    UNITY_VERSION = "2018.4.12f1"
+    UNITY_VERSION = "2022.3.47f1"
 
     URL_GUEST_REGISTER = "https://100067.connect.garena.com/api/v2/oauth/guest:register"
     URL_TOKEN_GRANT = "https://100067.connect.garena.com/api/v2/oauth/guest/token:grant"
@@ -144,13 +144,13 @@ DEVICES = [
 
 
 # Current official APK identity (fresh XAPK 2026-12-16: version_name=1.135.1,
-# version_code=2019121489 — OB56 Winterlands). The MSDK UA's fifth slot is ALWAYS
+# version_code=2019121492 — OB56 Winterlands). The MSDK UA's fifth slot is ALWAYS
 # "app <versionName> <versionCode>" of the INSTALLED package (decompiled
 # com.beetalk.sdk.networking.t.c() -> helper.t.A()/z()); the old hardcoded
 # "app 1.134.21" was the hot-update remote_version, a versionName no real
 # client can ever send. Refresh both values when the XAPK is updated.
 OFFICIAL_VERSION_NAME = "1.135.1"
-OFFICIAL_VERSION_CODE = "2019121489"
+OFFICIAL_VERSION_CODE = "2019121492"
 
 
 def build_register_ua(dev_tuple, lang: str = "bn", region: str = "BD") -> str:
@@ -175,11 +175,11 @@ def build_register_ua(dev_tuple, lang: str = "bn", region: str = "BD") -> str:
             f"app {OFFICIAL_VERSION_NAME} {OFFICIAL_VERSION_CODE};)")
 
 USER_AGENTS = [
-    "GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.135.1 2019121489;)",
-    "GarenaMSDK/4.0.44(Samsung SM-M135F;Android 13;bn;BD;app 1.135.1 2019121489;)",
-    "GarenaMSDK/4.0.44(Realme RMX3630;Android 12;bn;BD;app 1.135.1 2019121489;)",
-    "GarenaMSDK/4.0.44(Vivo V2149;Android 13;en;BD;app 1.135.1 2019121489;)",
-    "GarenaMSDK/4.0.44(OnePlus CPH2411;Android 13;en;BD;app 1.135.1 2019121489;)",
+    "GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.135.1 2019121492;)",
+    "GarenaMSDK/4.0.44(Samsung SM-M135F;Android 13;bn;BD;app 1.135.1 2019121492;)",
+    "GarenaMSDK/4.0.44(Realme RMX3630;Android 12;bn;BD;app 1.135.1 2019121492;)",
+    "GarenaMSDK/4.0.44(Vivo V2149;Android 13;en;BD;app 1.135.1 2019121492;)",
+    "GarenaMSDK/4.0.44(OnePlus CPH2411;Android 13;en;BD;app 1.135.1 2019121492;)",
 ]
 
 # ============ PLAYER ENVIRONMENT PROFILES (mirrors br_engine.PLAYER_ENVS) ============
@@ -195,33 +195,60 @@ EMULATOR_PROFILE = {
     'gpu_version': 'OpenGL ES 3.0 (4.5.0)',
     'system_software': 'Android OS 12 / API-31 (SP1A.210812.016)',
     'processor_details': 'AMD Ryzen 5 5600X 6-Core Processor | 3700 | 12',
-    # Screen is re-pinned to 1666x750 at login-build time (server check, see
-    # build_login_and_data_payloads); kept coherent here for readability.
-    'screen_width': 1666, 'screen_height': 750, 'screen_dpi': '400', 'memory': 8192,
+    # Screen carries the proven FIELD_22 pair 1672x750 (section 33); kept
+    # coherent here for readability.
+    'screen_width': 1672, 'screen_height': 750, 'screen_dpi': '400', 'memory': 8192,
 }
 TABLET_PROFILE = {
     'brand': 'Samsung', 'model': 'Samsung SM-X700',
     'gpu_renderer': 'Adreno (TM) 730', 'gpu_version': 'OpenGL ES 3.2',
     'system_software': 'Android OS 14 / API-34 (UP1A.231005.007)',
     'processor_details': 'ARM64 FP ASIMD AES | 2800 | 8',
-    'screen_width': 1666, 'screen_height': 750, 'screen_dpi': '320', 'memory': 8192,
+    'screen_width': 1672, 'screen_height': 750, 'screen_dpi': '320', 'memory': 8192,
 }
 PLAYER_ENVS = {'emulator': EMULATOR_PROFILE, 'tablet': TABLET_PROFILE, 'mobile': None}
 DEFAULT_ENV = 'mobile'
 
 FIELD_22 = bytes.fromhex(
-    "47475245010101006d020000b260ee08e1f86b4c57f9c70f86bba26ed5d1436bcf52e142db3249d905eded757764991ca31a8373cdd26eab"
-    "91b80f3f1f6f262f4f10b895d7b6937ddba30a27197453890e9da49373f736c679b8254e2f8e1623e91084a5fdd5374fe478ff99e010834553fddeb"
-    "0bec4018d142e49df9bb236675b67e852f92a43586f7a7d4d0d7a197a1d4da32714dab4d069ad53214e2c33b3877420a12459738c4c619cbd815fa8"
-    "78bbd104776bb3e1ac7818d5397b04a666ac57f682763ff2df31bc2f846ddc7904f3dce1bda0c4b01f9698e9166f98c84f92640abe3f6317834a42e"
-    "5c12573b46842c1a6ea8fe6ca9c006dca48a2087e1f983dfb5692771e4a0b15b337ad669b1d08b40862b176bace5331b49a767375b1a8469012aa70"
-    "a67b55fe71b72478201d0b3ac7269c064c960361e92ee7ba8a42cc6b582bf9b965fb388fa9172ad44c4b073ac23c02080a6bcd106b691ffdf4c7cf7"
-    "1e42f2063fcf196e9bddc5e85be1fe5048eb1b31b460efbb46d76195eef9904c4cba326f2e17ff51fec17dd965aa06dadd4ab07d6966e4a7c38e8af"
-    "d66dfde56c872bb87516a8f7313c797e4d80e5ad4a5f7afad95c1e0449254adae052e71a3fb98399f93ab30848e0d23252dd45e6fd41bc5fa7303df"
-    "b846a8fd713a0032a0b0ae96dfba1bbe41d20abd8099e2cb7fccc329d25bd153029139ef05d090a5093ea557693c0a8d491395b8a23ca844b3887dd"
-    "5dfc29ac06f4b9be87883a793211b973465e2644c4f5de02b8ab01571401203fc2740423826858cc6da0194c195d27aac4ec4b9d23d506c1501d064"
-    "40aca3fc180926d75d4a004d3dff21eb4ea1e8c86e6c9627248eff953e1d192d5c8efc006a7e512388ef2ebdb72ee3ad42d719f28e8f994e12ebf4c"
-    "79f2ffe3abd7408ccd2236a7b89b2606247a732c10c4"
+    "4747524501010100790200000d06c15740cedbcaf4093f3de6f36bc422fcaac1edfaf5ee123f3623021f22d460b38d1a6039c4eb07e8db1f12500de4977b89"
+    "1ea3d538bf93ace5a079c8ac24a1b1da910fc6efb817a92055506d6227a97463010bfd9545008ad0253a48e2a2ddb2e22177573c7ae57be14989d27017019a4"
+    "35e2a31f3aaad3f26f520550e07e57e1be3c3bd20a127a363c2e5e7d64ae6885338d47250e82911b7c0d60ebfe2bf6a88d9dfced8632b4bee3255c0a82ab09f8"
+    "b067de17d50750f5f9e81cb70e3ff36f97691a0932d469c3ba1c3cee98e770b61a3c9676837dc03ddf44e8eda525101f28a670e93a890eacb6d047651649954a"
+    "6951860205cfcf29e1ebd2dc70a64aba96ffadff018e6a5c538e9f8b8e0e9646d7e044e871f7ffd04a7bd458afa65b5f8029451b27cd2d40bc139743462ab982"
+    "d2c0ebaf3e0d4885b7d7191332d45920871eb12f6127b95a5830438eb0f9a9a9620362507506ca43fa46eb3acac0ec8cd89895f172a16b7313656411e38e0b53"
+    "6413c340836f649c9517c6f494b59e39c9db444573b870afc7aeb80c9caa37df649894c731b266beaaed578fefb6be1b1a6ffe5d3509829bcd1863682199fe0a"
+    "d844bf718775d93c979693901d36755b266f0d56f395889bceaa6cce406c15b963b15e3832ce26d0c5873211dca4d6c7037084d1c18797c3fa82294ca20223da"
+    "7d7d93aad92e8f19695c4a82cb24691dad3aa86f567618c4977cfdea0c88d100d488b60f2df6b36f879f2d17744268ae2eebf92fa5f1b7641d7f51750c3b7605"
+    "798827df5863d5caf7827d27e82f544827d25f9f9496e1ed0ff97f306aa30dbfc4d44432f1660918c1bbe8bcb885d3b4e7a640609e2872894611f6bad92c9b9f"
+    "3891573199234059725b776a2eb8e445b3f3cc9c59017a865f8fe1f1e7505ae62c4b26b5b099aaae2fdfff8d93a01"
+)
+
+GGRE_LOGIN_108 = bytes.fromhex(
+    "474752450101010079020000a70aacf2dbebe337ad505e8590f1d46b5d890268e5ed587efaf0690d8f20cc718187f7ea28f49a711764e31c3fb6b5d9f8e89299"
+    "d033eee98d811b1f685eb31c33df30d6fa71177e4d9804526dca583af660018e3bd7704dcd2fdcc96edbecbfca3c742d02c9de1711cbc4c67f0402e33aac05f"
+    "4ce8fb22b2ea338e80460044e9562e17d7f0eb3861bfc4b761922cb0d11601c8f42b03bb9c969a19f91e53a7b94236bb515c9dee1d02fe976feddc7d96acf63b"
+    "c9e3d11d2e54c35f168bacba2fab8881d76b54cedc2fc6c684fa6577b537a596f04be84d27d8a135514dc30dc60fcccaa102a18603421cfde205e60dd6c8c42e"
+    "248167f78fa69e9d2d5ceea61efc885953804cce6d8de8c7449715a44c7c7d0c770a2ccbb71283d65e6e0495f1744b7fb76d10a157cde6d580a0ecec3cd5a8a0"
+    "6ded509bf8c165028cc5e2c97344498bf6826056ee2ee6269259dc1104c5207322fe780aabaf02f47afa8c22fa0e24afb1a9da162458d366df5df6a8f2b3f7e"
+    "9cd7ce9e6b7c8ecff26589c21156e7f87791cb1da113d824a761034690794ee445678c65b3ff07888ad493b694b4fc3d1f30565c5dc5cf70034ed3fda4afdcb5"
+    "bd7af19a526b0f00defe78e34cccee3a20e1b88017448c3535cd30d854d9fe7b1e572c989f1cde40921e48376ee60efcebe5992c45f104ecdd6d574c6cdd8e1"
+    "066db626e150d57d22592d298ca4643e3d934eee8afb2eb558fe1b76fcfcec12a7617bcefc22bca64f4f418eff9eb4d76048c1ab11f320905afa7a350277c97"
+    "99c46584b908bada632d2868ea001f2541f67c87dd84b84bff716e94fc950c61fc86df1e4e66c167946214b827bccaccd9719ca61c9b245b8971659d5429329d"
+    "379e31a04d0e8b500f2bd263977684aee2697c45fafbc7bc80e481bcc3ece4ed5bd668b4be64c1bdf1f96f0c63dbc9"
+)
+
+GGRE_DATA_108 = bytes.fromhex(
+    "474752450101010079020000bc37e4ae1ce0bb4820ee50ed50d25079e7a36f0befb181efc8e1475331f2f48382e3defe7424fd52935cc4220125009476e11d93"
+    "14418b28274028363746c1af7294564db13e7617d7c2920a179a11371e0de2b76f1ce012c37047236ecae7dfdaa58f8fecc012248414e2835b9b57f5cd5f23e1"
+    "93d7b388c83aa7e0359df22575c2978abcfff34d1f936d7d3e664d05dbe6e60b97414b0d4e2983cf9b389b5b89a3233ec2825cc9ec8cc1600cf13a439c88e89b"
+    "1385a10c2fc6a8517ae0d4e8c2ea65787e684385ed80f7830a6e20d68d4f7a5ff7efd3d9efe2ed3bee41a77ee6648bfcdb4602f9d2450cf53c82c5625c9b37b"
+    "460c73db61620c56ae3254c2c21fbafd8d04119e33d1b32989a426c7303ec8891a99603c9931bc8cc3d776a93bc494702cf1d13ce3a9ed03d5ebd2997a125657"
+    "3727af4a9e04b22e246afe02c2982d93fa1a8c78380ab6713d569af984b3ceab396255dcd61b1176dd955e2dddf681e148cabf6a9617acde3fe45bc7c3605ce"
+    "0e9fee6c5eec4829c28ef5d4f45e5787ebdd0176642fb4fce2dbef6289cbaf1327edec36a7271451351acb9497604ff7846ef2a650b54ee8dcf9701777f3fd2"
+    "d01fd34fd6f8b0be4c853f2fb1abb1dda0d678202ca0f71e840fcf4a07b8c5df4588ac7422634eb11e78f41cd85e266cde7074ca3519e6d11e28c7e848192a7"
+    "e3557fa78875a03041a2c7775a6a1929071e8610282f29d61bf0ee58bf9599030c3ef179a019b9f2c57706782120c7f78a3e16a1951f92f5793c8d392dbe701a"
+    "f3281976ddf9bf92dc2f6cf217affa96371d5454cd0579dd150b34be9a0edd91e907646514379c893b9b8385b61fdf2ea8ceceeacced91ddcb27e0444bd397e"
+    "a870d219ce8757f136274c3be9d0463ee8c846d033f8a3be038b8f376e326ad53049462b5726adeea1610e7366824ef"
 )
 KEYSTREAM = bytes([0x30,0x30,0x30,0x32,0x30,0x31,0x37,0x30,0x30,0x30,0x30,0x30,0x32,0x30,0x31,0x37,0x30,0x30,0x30,0x30,0x30,0x32,0x30,0x31,0x37,0x30,0x30,0x30,0x30,0x30,0x32,0x30])
 
@@ -231,12 +258,12 @@ DEFAULT_VERCFG_SIGN = "1.ca0297f5195a4bdf"
 
 # Wire ReleaseVersion pin for loginbp/clientbp HTTP endpoints.
 # The version config's latest_release_version (OB56) remains the CLAIM
-# value for payloads/jwt, but the ReleaseVersion REQUEST HEADER must
-# stay on the proven-live OB55 route: the OB56 route answers 500
-# pre-content on loginbp and 401 'signature is invalid' on clientbp
-# for every request we send (verified 2026-12-16/17 — OB56_REVERSAL_
-# NOTES.md §30). Every login-family caller pins this constant.
-WIRE_RELEASE_VERSION = "OB55"
+# ReleaseVersion on the wire: OB56. The OB55 route was permanently
+# removed 2026-12-18 (user-confirmed: official OB55 client dead too),
+# and the old "OB56 answers 500" observation was a stale request-key
+# artifact (see OB56_REVERSAL_NOTES.md section 33): with the current
+# key the OB56 route answers the app layer directly.
+WIRE_RELEASE_VERSION = "OB56"
 
 
 def _origin_down_hint(resp) -> str:
@@ -558,42 +585,140 @@ def fetch_version_config(region: str = "BD", session: Optional[requests.Session]
 
 
 _REAL_CLIENT_PROFILE = {
-    8:  "Android OS 10 / API-29 (QQ3A.200805.001/135998ea76)",
+    4:  "free fire",
+    5:  1,
+    7:  "1.135.2",                                  # client version
+    8:  "Android OS 14 / API-34 (UP1A.231005.007/V816.0.8.0.ULUINXM)",
     9:  "Handheld",
-    12: 1666,
+    10: "JIO 4G",
+    11: "WIFI",
+    12: 1672,
     13: 750,
-    14: "400",
-    15: "ARM64 FP ASIMD AES | 2304 | 8",
-    16: 5602,
-    17: "Adreno (TM) 618",
-    18: "OpenGL ES 3.2 V@415.0 (GIT@29668c6, I386ada412e, 1599643163) (Date:09/09/20)",
+    14: "440",
+    15: "ARM64 FP ASIMD AES | 2200 | 8",
+    16: 5661,
+    17: "Mali-G57 MC2",
+    18: "OpenGL ES 3.2 v1.r32p1-01eac0.9850964fe16242c585c8d423010c8595",
+    19: None,                                        # device_id — runtime
+    20: None,                                        # client_ip — runtime
+    21: "en",
+    22: None,                                        # open_id — runtime
+    23: "4",                                         # platform
     24: "Handheld",
-    25: "Xiaomi POCO X3",
+    25: "Xiaomi 22071219AI",
+    26: "IND",
+    29: None,                                        # access_token — runtime
+    30: 1,
+    41: "JIO 4G",
+    42: "WIFI",
     57: "7428b253defc164018c604a1ebbfebdf",
-    60: 107339,
-    61: 98183,
-    62: 2477,
-    63: 673,
-    64: 98311,
-    65: 107339,
-    66: 98311,
-    67: 107339,
-    74: "/data/app/com.dts.freefireth-cXks8_q21Wm61sLpm1Mwkw==/lib/arm64",
-    77: "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/com.dts.freefireth-cXks8_q21Wm61sLpm1Mwkw==/base.apk",
-    90: "Mymensingh",
-    91: "H",
-    94: "KqsHTwUcsotzm7T5wpHoa7zprR/0nb96MPMDflVhet3xaqMVtM9nR8cyff0bn0DL/AqN+M57YFwW+60+kUocBgoAwICMqslgRX9NHghmHqoVcF9O",
-    96: '{"cur_rate":[50,30,60,90,120],"support_etc2":false}',
-    104: 25589,
+    60: 109589,
+    61: 87550,
+    62: 1319,
+    64: 88074,
+    65: 109589,
+    66: 88074,
+    67: 109589,
+    73: 1,
+    74: "/data/app/~~nIkL6IfMwP0Bec2gaZksNg==/com.garena.game.ffi-AqwPJqkaXZitO2ovM5HETw==/lib/arm64",
+    76: 3,
+    77: "c36f629f511d029e451d306176defc22|/data/app/~~nIkL6IfMwP0Bec2gaZksNg==/com.garena.game.ffi-AqwPJqkaXZitO2ovM5HETw==/base.apk",
+    78: 3,
+    79: 2,
+    81: "64",
+    83: "2019121492",
+    85: 3,
+    86: "OpenGLES2",
+    87: 4095,
+    88: 4,
+    92: 5390,
+    93: "android",
+    94: "KqsHT8OPfL51MOd9Lj5CJmQX5qPHIcmd+6idFt9tOM4ioXePPEif9YkCUYLMJmyGrg+u0CqYZNKmGr/3lShURRRqi9A=",
+    95: 21111207,
+    96: '{"cur_rate":[60,50,30,90],"support_etc2":false}',
+    97: 1,
+    98: 1,
+    99: "4",
+    100: "4",
+    102: b"",
+    104: 22280,
     105: 1,
-    106: "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|a4332cb1c1a84e51dd77441e4856ed5a",
-    107: DEFAULT_VERCFG_SIGN,
+    106: "https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|6a424c8e961f5b2ca2bb70259b5a2685",
+    107: "1.caeafc5795425ebd",
+    108: GGRE_LOGIN_108,
+}
+
+
+_GET_LOGIN_DATA_PROFILE = {
+    4:  "free fire",
+    5:  1,
+    8:  "Android OS 14 / API-34 (UP1A.231005.007/V816.0.8.0.ULUINXM)",
+    9:  "Handheld",
+    10: "JIO 4G",
+    11: "WIFI",
+    12: 1672,
+    13: 750,
+    14: "440",
+    15: "ARM64 FP ASIMD AES | 2200 | 8",
+    16: 5661,
+    17: "Mali-G57 MC2",
+    18: "OpenGL ES 3.2 v1.r32p1-01eac0.9850964fe16242c585c8d423010c8595",
+    19: None,                                        # device_id — runtime
+    20: None,                                        # client_ip — runtime
+    21: "en",
+    22: None,                                        # open_id — runtime
+    23: "4",
+    24: "Handheld",
+    25: "Xiaomi 22071219AI",
+    26: "IND",
+    29: None,                                        # JWT / access_token — runtime
+    30: 1,
+    41: "JIO 4G",
+    42: "WIFI",
+    57: "7428b253defc164018c604a1ebbfebdf",
+    60: 109589,
+    61: 87550,
+    62: 1319,
+    64: 88074,
+    65: 109589,
+    66: 88074,
+    67: 109589,
+    73: 1,
+    74: "/data/app/~~nIkL6IfMwP0Bec2gaZksNg==/com.garena.game.ffi-AqwPJqkaXZitO2ovM5HETw==/lib/arm64",
+    76: 3,
+    77: "c36f629f511d029e451d306176defc22|/data/app/~~nIkL6IfMwP0Bec2gaZksNg==/com.garena.game.ffi-AqwPJqkaXZitO2ovM5HETw==/base.apk",
+    78: 3,
+    79: 2,
+    81: "64",
+    83: "2019121492",
+    85: 3,
+    86: "OpenGLES2",
+    87: 4095,
+    88: 4,
+    90: "Lucknow",
+    91: "UP",
+    92: 5390,
+    93: "android",
+    94: "KqsHT8OPfL51MOd9Lj5CJmQX5qPHIcmd+6idFt9tOM4ioXePPEif9YkCUYLMJmyGrg+u0CqYZNKmGr/3lShURRRqi9A=",
+    95: 21111207,
+    96: '{"cur_rate":[60,50,30,90],"support_etc2":false}',
+    97: 1,
+    98: 1,
+    99: "0",                                         # "0" — same as RishuXMaJor
+    100: "4",
+    102: b"",
+    104: 22280,
+    105: 1,
+    106: "https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|6a424c8e961f5b2ca2bb70259b5a2685",
+    107: "1.caeafc5795425ebd",
+    108: GGRE_DATA_108,
 }
 
 def build_login_and_data_payloads(
     access_token: str, open_id: str, platform: Any, game_version: str,
     lang_code: str = "en", region: str = "BD", client_ip: Optional[str] = None,
-    device_id: Optional[str] = None, device_profile: Optional[Dict[str, Any]] = None
+    device_id: Optional[str] = None, device_profile: Optional[Dict[str, Any]] = None,
+    jwt_token: Optional[str] = None,
 ) -> Tuple[bytes, bytes]:
     device_id = device_id or f"Google|{uuid.uuid4()}"
     plat_str = str(platform)
@@ -623,25 +748,12 @@ def build_login_and_data_payloads(
         client_ip = random.choice(ip_pool)
 
     major_login = dict(_REAL_CLIENT_PROFILE)
-    # field57 = device-identifier hash. It shipped as ONE static value shared
-    # by every account ever created from this codebase (380+ accounts) — a
-    # fleet-level fingerprint the risk engine can key on. Derive it per
-    # account from the account's own device_id (stable across logins of the
-    # same account, unique across accounts — what a real device looks like).
-    major_login[57] = hashlib.md5(str(device_id).encode()).hexdigest()
-    # Install-directory token (fields 74/77): Android gives every install a
-    # random dir suffix; the shipped capture's suffix was shared by every
-    # account. Derive a per-account dir token (pkg/base.apk shape kept).
-    _dir_tok = base64.urlsafe_b64encode(
-        hashlib.md5((str(device_id) + ":dir").encode()).digest()
-    ).decode().rstrip("=")[:22]
-    for _k in (74, 77):
-        major_login[_k] = str(major_login[_k]).replace(
-            "-cXks8_q21Wm61sLpm1Mwkw==", f"-{_dir_tok}==")
-    area_city, area_state = random.choice(REGIONAL_AREAS.get(reg_upper, REGIONAL_AREAS["BD"]))
-    major_login[90] = area_city
-    major_login[91] = area_state
-    major_login[107] = _VERCFG_SIGN_CACHE.get(reg_upper, DEFAULT_VERCFG_SIGN)
+    # section 33 (2026-12-18): field57/74/77/90/91/107 follow the third-party
+    # stack that completed a full BD chain live today: static field57,
+    # Garena-package install dirs, no area fields, static vercfg f107.
+    # The old per-device md5/dir derivations and live-ver.php f107 are
+    # retained in git history; re-diversify only after live re-verification.
+    major_login[107] = "1.caeafc5795425ebd"
     # field106 stays the shipped static for ALL regions (RCA §23): the
     # official string is NOT reconstructible from ver.php — the observed
     # BD static seg0 = cdn_url + "live/ABHotUpdates/" (cdn_url alone
@@ -671,13 +783,12 @@ def build_login_and_data_payloads(
             br = str(device_profile.get("brand") or "").strip()
             md = str(device_profile["model"]).strip()
             major_login[25] = md if not br or md.lower().startswith(br.lower()) else f"{br} {md}"
-    # Server-side screen consistency check (verified live 2026-12-11, ~25
-    # production probes): this payload family (guest registration + app
-    # re-login) is accepted ONLY with the exact screen 1666x750 — every other
-    # pair tested (1667/1668/1672x750, 1920x1080, 1080x2400, ...) was
-    # rejected with BR_AUTH_ABNORMAL_GAME_CLIENT. The value appears to be
-    # cross-checked against the static MajorRegister device blob (FIELD_22),
-    # so the pin overrides whatever screen an env profile carries.
+    # Server-side screen consistency: screen and FIELD_22 must be a
+    # MATCHED PAIR (section 33, 2026-12-18). The 1666x750 + old-blob and
+    # the proven 1672x750 + current-blob pairs are the accepted
+    # combinations; mixing (e.g. 1672 with the old blob) is rejected with
+    # BR_AUTH_ABNORMAL_GAME_CLIENT. This module pins the proven
+    # 1672x750 + current FIELD_22 pair and overrides env profiles.
     # Accounts imported from the real client (added by uid+password)
     # carry the device blob their own MajorRegister sent — their screen
     # must be the phone's real resolution (screen_authoritative), not
@@ -688,15 +799,12 @@ def build_login_and_data_payloads(
             and device_profile.get("screen_height")):
         major_login[12] = int(device_profile["screen_width"])
         major_login[13] = int(device_profile["screen_height"])
-    else:
-        major_login[12] = 1666
-        major_login[13] = 750
+    # section 33: default screen is the profile's 1672x750 — the pair proven
+    # with FIELD_22 in the 2026-12-18 full-chain run (the old 1666x750 pin
+    # was verified against the OLD FIELD_22 and died with the key rotation).
     major_login.update({
         3:   now_str_val,
-        4:   "free fire",
-        5:   1 if plat_str in ("1", "4") else plat_int,
         7:   str(game_version),
-        11:  "WIFI",
         19:  device_id,
         20:  client_ip,
         21:  lang_code,
@@ -704,26 +812,9 @@ def build_login_and_data_payloads(
         23:  plat_str,
         26:  reg_upper,
         29:  str(access_token),
-        30:  1,
-        42:  "WIFI",
-        73:  2,
-        76:  1,
-        78:  3,
-        79:  2,
-        81:  "64",
-        83:  "2019121489",
-        85:  3,
-        86:  "OpenGLES2",
-        87:  4095,
-        88:  plat_int,
-        92:  random.randint(5000, 9000),
-        93:  "android",
-        95:  111207,
-        97:  1,
-        98:  0,
+        83:  "2019121492",
         99:  plat_str,
         100: plat_str,
-        102: _FIELD_102_BYTES,
     })
 
     # CPU-architecture coherence, same rule br_engine._build_real_login_fields uses:
@@ -737,9 +828,33 @@ def build_login_and_data_payloads(
         major_login[81] = "64" if is_arm64 else "32"
         major_login[74] = "/data/app/com.dts.freefireth-cXks8_q21Wm61sLpm1Mwkw==/lib/" + ("arm64" if is_arm64 else "arm")
 
-    get_login_data = dict(major_login)
-    get_login_data[99] = "0"
-    get_login_data[103] = 1
+    # GetLoginData payload: dedicated profile (proven 2026-12-18); field 29
+    # carries the JWT when known (RishuXMaJor convention), else access_token.
+    auth_field_29 = str(jwt_token) if jwt_token else str(access_token)
+    get_login_data = dict(_GET_LOGIN_DATA_PROFILE)
+    get_login_data.update({
+        3:   now_str_val,
+        7:   str(game_version),
+        19:  device_id,
+        20:  client_ip,
+        21:  lang_code,
+        22:  str(open_id),
+        23:  plat_str,
+        26:  reg_upper,
+        29:  auth_field_29,
+        83:  "2019121492",
+        99:  "0",
+        100: plat_str,
+    })
+    if isinstance(device_profile, dict):
+        if device_profile.get("system_software"):
+            get_login_data[8] = str(device_profile["system_software"])
+        if device_profile.get("gpu_renderer"):
+            get_login_data[17] = str(device_profile["gpu_renderer"])
+        if device_profile.get("gpu_version"):
+            get_login_data[18] = str(device_profile["gpu_version"])
+        if device_profile.get("model"):
+            get_login_data[25] = str(device_profile["model"])
 
     cipher1 = AES.new(Config.AES_KEY, AES.MODE_CBC, Config.AES_IV)
     enc_ml = cipher1.encrypt(pad(create_proto(major_login), AES.block_size))
@@ -885,31 +1000,23 @@ class GarenaClient:
             candidates.append(f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         candidates.append(f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}")
         for cand in candidates:
-            # Field contract per TODAY's OB56 client binary (ob56_v7a XAPK,
-            # decoded from global-metadata ProtoMember attributes 2026-12-16)
-            # and cross-checked against a real official-client capture:
-            #   1 nickname, 2 access_token, 3 open_id, 4 region,
-            #   5 avatar_id, 6 platform_type, 7 platform_sdk_id,
-            #   8 source, 10 editor_register_key (unset = omitted),
-            #   13 newbie_choice, 14 platform_register_info, 15 LANGUAGE
-            #   (capture shows "en"; the pre-OB56 "15=REGION" layout is
-            #   obsolete), 16 using_version, 17 is_newbie_choice,
-            #   18 register_signature (unset), 19 register_time (varint),
-            #   20 client_version, 21 plat_id, 22 gin_report_data.
+            # Field contract: see proven-2026-12-18 note below.
+            # Contract as proven live 2026-12-18 (third-party BD full-chain
+            # run): no region(4)/editor(10)/is_newbie(17)/register_time(19);
+            # using_version(16)=3; f14 = KEYSTREAM-xor(open_id) (KEYSTREAM
+            # identical to ours); f20 = client version; f22 = FIELD_22 (the
+            # 1672-screen pair).
             fields = {
                 1: cand,
                 2: access_token,
                 3: open_id,
-                4: str(region).upper(),
                 5: 102000007,
                 6: 4,
                 7: 1,
                 13: 1,
                 14: field14,
                 15: str(lang),
-                16: 1,
-                17: 1,
-                19: int(time.time()),
+                16: 3,
                 20: game_version,
                 21: 1,
                 22: FIELD_22,
@@ -923,14 +1030,8 @@ class GarenaClient:
                 "Accept-Encoding": "deflate, gzip",
                 "Authorization": "Bearer ",
             "Content-Type": "application/x-www-form-urlencoded",
-            # loginbp routes by ReleaseVersion: the OB56 route answers 500
-            # ('\\n') to EVERY request we send (cipher/plaintext, any schema
-            # variant, any auth header) and 400 'invalid request body' for
-            # octet-stream cipher — while the OB55 route runs the working
-            # pipeline: verified 2026-12-16 with full MajorRegisterRes
-            # (account_id + flags) and MajorLogin JWT + server_url.
-            # release_v stays in the signature for callers; the wire value
-            # is pinned until an OB56-valid body exists.
+            # ReleaseVersion follows WIRE_RELEASE_VERSION (OB56, section 33):
+            # the old OB55 pin died with the route removal on 2026-12-18.
             "ReleaseVersion": WIRE_RELEASE_VERSION,
             "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
                 "X-GA": "v1 1",
@@ -961,10 +1062,10 @@ class GarenaClient:
             "Accept-Encoding": "deflate, gzip",
             "Authorization": "Bearer ",
             "Content-Type": "application/x-www-form-urlencoded",
-            # Same loginbp ReleaseVersion routing as major_register: the
-            # OB56 route answers 500 + 64B garbage; the OB55 route returns
-            # the full LoginRes (jwt@8, server_url@10, account_id@1) —
-            # verified 2026-12-16. release_version stays for callers.
+            # loginbp routes by ReleaseVersion; wire = OB56 (section 33).
+            # Under the old request key OB56 answered gate500/SignError1;
+            # with the current key the route answers the app layer
+            # (LoginRes: jwt@8, server_url@10, account_id@1).
             "ReleaseVersion": WIRE_RELEASE_VERSION,
             "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
             "X-GA": "v1 1",
@@ -1036,8 +1137,7 @@ class GarenaClient:
             "Authorization": f"Bearer {jwt_token}",
             "Connection": "Keep-Alive",
             "Content-Type": "application/x-www-form-urlencoded",
-            # loginbp/clientbp route by ReleaseVersion like MajorLogin:
-            # OB56 answers 401 here, OB55 is the working pipeline (2026-12-16).
+            # ReleaseVersion follows WIRE_RELEASE_VERSION (OB56, section 33).
             "ReleaseVersion": WIRE_RELEASE_VERSION,
             "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
             "X-GA": "v1 1",
@@ -1083,9 +1183,11 @@ class GarenaClient:
         self._last_choose_status = ";".join(statuses)
         return False
 
-    def choose_newbie_choice(self, access_token: str, jwt_token: str, login_url: str, release_version: str) -> bool:
+    def choose_newbie_choice(self, access_token: str, jwt_token: str, login_url: str, release_version: str,
+                             account_id: Optional[int] = None) -> bool:
         auth_token = jwt_token or access_token
-        proto = create_proto({1: 1, 2: 1, 3: 1})
+        # Payload as proven live 2026-12-18: {1: account_id, 2: 3, 3: choice}.
+        proto = create_proto({1: int(account_id or 1), 2: 3, 3: 3})
         cipher = AES.new(Config.AES_KEY, AES.MODE_CBC, Config.AES_IV)
         payload = cipher.encrypt(pad(proto, AES.block_size))
         url = f"{login_url.rstrip('/')}/ChooseNewbieChoice"
@@ -1096,9 +1198,7 @@ class GarenaClient:
             "Authorization": f"Bearer {auth_token}",
             "X-GA": "v1 1",
             "X-GA-SV": str(int(time.time())),
-            # loginbp routes by ReleaseVersion like MajorLogin: OB56 is
-            # gated server-side; pin the live OB55 route (the caller's
-            # release_version stays the config claim value).
+            # ReleaseVersion follows WIRE_RELEASE_VERSION (OB56, section 33).
             "ReleaseVersion": WIRE_RELEASE_VERSION,
             "Content-Type": "application/x-www-form-urlencoded",
             "X-Unity-Version": Config.UNITY_VERSION,
@@ -1135,9 +1235,8 @@ class GarenaClient:
             "Authorization": f"Bearer {jwt_token}",
             "X-GA": "v1 1",
             "X-GA-SV": str(int(time.time())),
-            # OB56 edge rejects these calls with 401 'signature is invalid';
-            # OB55 is the working pipeline (SelectPresetLoadout 200 verified
-            # 2026-12-16). release_version stays for callers.
+            # clientbp edge accepts OB56 with the current request key
+            # (the pre-rotation 401s were stale-key artifacts).
             "ReleaseVersion": WIRE_RELEASE_VERSION,
             "Content-Type": "application/x-www-form-urlencoded",
             "X-Unity-Version": Config.UNITY_VERSION,
@@ -1207,8 +1306,8 @@ class GarenaClient:
             "Authorization": f"Bearer {jwt_token}",
             "Content-Type": "application/x-www-form-urlencoded",
             "Host": base.replace("https://", "").replace("http://", "").split("/")[0],
-            # clientbp routes by ReleaseVersion like MajorLogin: OB56 is
-            # gated server-side (401/500); pin the live OB55 route.
+            # clientbp routes by ReleaseVersion like MajorLogin:
+            # wire = OB56 (section 33).
             "ReleaseVersion": WIRE_RELEASE_VERSION,
             "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
             "X-GA": "v1 1",
@@ -1555,6 +1654,13 @@ class AccountGenerator:
                 if active_mode:
                     # In-Game Activation Handshake (GetLoginData)
                     try:
+                        # section 33: rebuild the data payload now that the JWT
+                        # is known — field 29 carries the JWT (proven 2026-12-18).
+                        _, login_payload = build_login_and_data_payloads(
+                            access_token, open_id, platform, game_version, lang, region,
+                            client_ip, device_id=device_id, device_profile=dev_prof,
+                            jwt_token=jwt_token,
+                        )
                         ld_data = api.get_login_data(login_payload, jwt_token, server_url_raw, release_v)
                         if ld_data:
                             def _gf(f, d=None):
@@ -1577,7 +1683,8 @@ class AccountGenerator:
 
                     # Newbie Choice Handshake
                     try:
-                        api.choose_newbie_choice(access_token, jwt_token, login_url, release_v)
+                        api.choose_newbie_choice(access_token, jwt_token, login_url, release_v,
+                                                 account_id=account_id)
                     except Exception:
                         pass
 
