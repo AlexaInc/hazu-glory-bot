@@ -647,5 +647,88 @@ class TestOriginDownClassification(unittest.TestCase):
         self.assertGreaterEqual(src.count("[FAIL] create_one:"), 2)
 
 
+# ------------------------------ 7. route map + official config contract
+
+class TestOB56RouteClassification(unittest.TestCase):
+    """2026-12-18 route map (§32): the OB56 route is alive behind the
+    gateway — digit-only X-GA-SV is gate-rejected (500/64B), non-digit
+    reaches the app which answers SignError1 for every public value.
+    Failures must be classified as the server-side restriction they are."""
+
+    GATE = bytes(64) + b"\x0a"          # 65B gate envelope (shape only)
+    SIGN_ERR = b"SignError1\n"
+    NO_BACKEND = (b"<html><body><h1>503 Service Unavailable</h1>\n"
+                  b"No server is available to handle this request.\n"
+                  b"</body></html>")
+
+    def test_sign_error_classified(self):
+        hint = G._ob56_route_hint(_FakeResp(400, self.SIGN_ERR))
+        self.assertIn("sign validation", hint)
+
+    def test_gate_500_classified(self):
+        hint = G._ob56_route_hint(_FakeResp(500, self.GATE))
+        self.assertIn("gate", hint)
+
+    def test_no_false_positives(self):
+        self.assertEqual(G._ob56_route_hint(_FakeResp(503, self.NO_BACKEND)), "")
+        self.assertEqual(G._ob56_route_hint(_FakeResp(404, b"nope")), "")
+        self.assertEqual(G._ob56_route_hint(_FakeResp(200, b"ok")), "")
+
+    def test_major_login_classifies_sign_error(self):
+        fake = _RecordingSession(post_resp=_FakeResp(400, self.SIGN_ERR))
+        api = G.GarenaClient(session=fake)
+        out = api.major_login(b"p", "https://loginbp.ppmainecoonghj.com/",
+                              "OB56", retries=1)
+        self.assertIsNone(out)
+        self.assertIn("sign validation", api.last_error)
+
+    def test_origin_down_still_classified(self):
+        fake = _RecordingSession(post_resp=_FakeResp(503, self.NO_BACKEND))
+        api = G.GarenaClient(session=fake)
+        out = api.major_login(b"p", "https://loginbp.ppmainecoonghj.com/",
+                              "OB56", retries=1)
+        self.assertIsNone(out)
+        self.assertIn("origin down", api.last_error)
+
+
+class TestOfficialConfigContract(unittest.TestCase):
+    """Lock the values verified against the official config source
+    (ver.php, official-channel params return identical config): any
+    regression to stale endpoints/versions/signs fails here."""
+
+    def test_generator_selected_endpoints_and_versions(self):
+        self.assertEqual(G.Config.URL_MAJOR_LOGIN,
+                         "https://loginbp.ppmainecoonghj.com/MajorLogin")
+        self.assertEqual(G.Config.URL_MAJOR_REGISTER,
+                         "https://loginbp.ppmainecoonghj.com/MajorRegister")
+        self.assertEqual(G.Config.RELEASE_VER, "OB56")          # claim value
+        self.assertEqual(G.WIRE_RELEASE_VERSION, "OB55")        # legacy wire
+        self.assertEqual(G.DEFAULT_VERCFG_SIGN, "1.ca0297f5195a4bdf")
+
+    def test_engine_selected_endpoints_and_versions(self):
+        self.assertEqual(E.DEFAULT_VERCFG_SIGN, "1.ca0297f5195a4bdf")
+        self.assertEqual(E.GEN_GameVer, "1.135.4")
+        self.assertIn("loginbp.ppmainecoonghj.com", E.PING_URL)
+        self.assertEqual(E.WIRE_RELEASE_VERSION, "OB55")
+
+    def test_nle_config_host_is_rewritten(self):
+        # config still serves the dead ggblueshark name; the rewrite is
+        # the fix — lock the mapping so a revert fails here
+        saved = {k: dict(v) for k, v in G._EXTRA_CONFIG.items()}
+        saved_fetch = G.fetch_version_config
+        try:
+            G._EXTRA_CONFIG["BD"] = {
+                "network_log_server": "https://bdnetwork.ggblueshark.com/"}
+            G.fetch_version_config = lambda *a, **k: None
+            hosts = E._network_log_hosts(
+                "BD", "https://clientbp.ppmainecoonghj.com")
+            self.assertTrue(any("ggpolarbear.com" in h for h in hosts), hosts)
+            self.assertFalse(any("ggblueshark.com" in h for h in hosts), hosts)
+        finally:
+            G._EXTRA_CONFIG.clear()
+            G._EXTRA_CONFIG.update(saved)
+            G.fetch_version_config = saved_fetch
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

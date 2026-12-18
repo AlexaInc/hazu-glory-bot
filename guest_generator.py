@@ -260,6 +260,30 @@ def _origin_down_hint(resp) -> str:
     return ""
 
 
+def _ob56_route_hint(resp) -> str:
+    """Classify OB56-route gate/app responses (mapped 2026-12-18, §32).
+
+    The OB56 route is alive behind the gateway: a digit-only X-GA-SV
+    (unix timestamp) is rejected pre-content by the gate (500 + 64B MAC
+    envelope); any non-digit X-GA-SV reaches the app, which answers
+    `400 SignError1` for every public config value — the valid sign is
+    derived/protected official-client material, not a config constant.
+    """
+    try:
+        code = getattr(resp, "status_code", 0)
+        content = getattr(resp, "content", b"") or b""
+        if code == 400 and b"SignError1" in content:
+            return (" [OB56 sign validation: X-GA-SV rejected — "
+                    "official-client sign required; not derivable "
+                    "from public config]")
+        if code == 500 and len(content) == 65:
+            return (" [OB56 gate: numeric X-GA-SV rejected — "
+                    "non-digit sign required]")
+    except Exception:
+        pass
+    return ""
+
+
 _REG_LOCK = threading.Lock()
 _LAST_REG_AT = 0.0
 _REG_MIN_GAP = 1.6
@@ -963,6 +987,8 @@ class GarenaClient:
                         hint = (" (loginbp pre-content reject — ReleaseVersion "
                                 "route gate; wire must stay "
                                 f"{WIRE_RELEASE_VERSION})")
+                    if not hint:
+                        hint = _ob56_route_hint(resp)
                     if not hint:
                         hint = _origin_down_hint(resp)
                     self.last_error = (

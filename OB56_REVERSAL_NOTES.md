@@ -125,3 +125,60 @@
 2. OB56 request difference (headers/body) — RE blocked by string encryption; header NAMES now known = no extras beyond X-GA-RV.
 3. native 0xf3 port (config.arm64_v8a.apk) to read OB56 error blob.
 4. Session/provenance factors (IP ruled out; what binds a session to the gateway remains unknown).
+
+## §32 — Revised diagnosis 2026-12-18: route-level map after the "503 window"
+(User correction: official client logged in successfully ~12:07–12:15 while
+our probes were uniformly 503/500 — global-outage conclusion RETRACTED.)
+
+### Route/gateway map (zero-state probes, all safe)
+- Gateway ALIVE on every address: loginbp (10 IPs: 148.222.66.x +
+  202.81.97.x) and clientbp (20+1 IPs) — identical behavior per pool,
+  same wildcard cert, direct AND WARP egress, python+curl stacks.
+  It dispatches by the ReleaseVersion header:
+  - **RV=OB55 -> legacy auth pool -> `503 No server is available`**
+    (Apache balancer, ZERO healthy members; body-independent:
+    empty/64B/512B/form-shaped all identical). Pool served our bot
+    through 2026-12-17 21:29 (account created); dead by 12-18 11:27.
+  - **RV=OB56 -> gate -> app**:
+    - X-GA-SV all-digit (unix ts, version code) -> `500` + 64B MAC
+      envelope (gate reject; body-independent).
+    - X-GA-SV containing ANY non-digit (vercfg_sign, 1.135.4, 1.8.1,
+      hotfix hash, "OB56", "garbage123") -> gate PASSES ->
+      app -> `400 SignError1` for EVERY public-config value, with
+      empty / random / AES-structured (f107=vercfg_sign) bodies,
+      with or without X-GA-RV. The sign check precedes body parsing;
+      the valid X-GA-SV is NOT any public config constant -> derived/
+      protected material (constraint 6: will not reconstruct).
+- NLE bdnetwork.ggpolarbear.com: same 503 no-backend (separate host).
+- Alive throughout: ver.php (200; bot-params and official-channel
+  params 3rd_party/thirdparty/1.7.0 return IDENTICAL config), Garena
+  SSO (register+token:grant succeeded 11:27), ffmconnect.
+- global-metadata.dat contains `ver.php` -> official client uses the
+  same config source; server_url=loginbp... confirmed for both.
+
+### Timeline vs user's official-client login
+- OB55 pool: UP through 12-17 21:29; DOWN (no-backend) 12-18 11:27
+  -> still 12:20 (poller, every 45s).
+- User's official-client full login: ~12:07–12:15 ("just now") ->
+  simultaneous with our 503/500/SignError1 -> official client
+  traverses the OB56 gated route successfully; discrimination is
+  per-request material, NOT global availability.
+
+### Contract deltas found (bot vs official)
+1. X-GA-SV: bot sends unix timestamp (digit-only -> gate-rejected on
+   OB56); official sends a non-digit sign whose value is protected.
+2. ReleaseVersion: bot pins OB55 (legacy pool — now drained); official
+   sends OB56 (config latest) through gate+sign.
+3. X-GA-RV header: official header set includes it; bot omits (only
+   meaningful after a valid X-GA-SV — untestable at this layer).
+No endpoint/version mismatch: endpoints and versions selected by the
+bot equal the official config (loginbp, OB56, 1.135.4, 1.ca0297f5195a4bdf).
+
+### Classification
+Remaining blocker = **server-side restriction**:
+(a) legacy OB55 auth pool drained (route availability — body-independent,
+    all nodes); (b) sole remaining OB56 route behind sign validation
+    requiring official-client material we may not derive (constraint 6).
+Endpoint selection: correct. Version config: current. Field contract:
+capture-verified. Not fixable client-side; live login claim withheld
+until a legitimate live test passes (constraint 9).
