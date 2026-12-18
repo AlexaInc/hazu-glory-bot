@@ -583,5 +583,69 @@ class TestErrorHandling(unittest.TestCase):
         self.assertIn("HTTP 500", E.LAST_LOGIN_ERROR)
 
 
+# ------------------------------------- 6. auth-origin outage classification
+
+class TestOriginDownClassification(unittest.TestCase):
+    """loginbp/clientbp front one origin pool; when it has no healthy
+    backend both answer 503 with an Apache 'No server is available' page
+    (observed 2026-12-18 on direct AND WARP egress). Failures must be
+    tagged as the Garena-side outage they are — never left silent or
+    mistaken for a payload/route defect."""
+
+    ORIGIN_DOWN = (b"<html><body><h1>503 Service Unavailable</h1>\n"
+                   b"No server is available to handle this request.\n"
+                   b"</body></html>")
+
+    def test_helper_tags_only_origin_down_page(self):
+        self.assertIn("origin down",
+                      G._origin_down_hint(_FakeResp(503, self.ORIGIN_DOWN)))
+        # other 503s / other codes / success -> no tag
+        self.assertEqual(G._origin_down_hint(_FakeResp(503, b"busy")), "")
+        self.assertEqual(
+            G._origin_down_hint(_FakeResp(404, self.ORIGIN_DOWN)), "")
+        self.assertEqual(G._origin_down_hint(_FakeResp(200, b"ok")), "")
+
+    def test_register_error_classified(self):
+        fake = _RecordingSession(post_resp=_FakeResp(503, self.ORIGIN_DOWN))
+        api = G.GarenaClient(session=fake)
+        uid = api.register_account("pw123456", "https://gop", "1.135.4",
+                                   retries=1)
+        self.assertIsNone(uid)
+        self.assertIn("origin down", api.last_error)
+
+    def test_grant_error_classified(self):
+        fake = _RecordingSession(post_resp=_FakeResp(503, self.ORIGIN_DOWN))
+        api = G.GarenaClient(session=fake)
+        out = api.grant_token("8582119126", "pw", "https://gop", "1.135.4",
+                              retries=1)
+        self.assertIsNone(out)
+        self.assertIn("origin down", api.last_error)
+
+    def test_major_register_error_classified(self):
+        fake = _RecordingSession(post_resp=_FakeResp(503, self.ORIGIN_DOWN))
+        api = G.GarenaClient(session=fake)
+        out = api.major_register("OB56", "at", "oid", "HZUFAIL",
+                                 "1.135.4",
+                                 "https://loginbp.ppmainecoonghj.com/",
+                                 region="BD", lang="bn")
+        self.assertIsNone(out)
+        self.assertIn("origin down", api.last_error)
+
+    def test_major_login_error_classified(self):
+        fake = _RecordingSession(post_resp=_FakeResp(503, self.ORIGIN_DOWN))
+        api = G.GarenaClient(session=fake)
+        out = api.major_login(b"p", "https://loginbp.ppmainecoonghj.com/",
+                              "OB56", retries=1)
+        self.assertIsNone(out)
+        self.assertIn("origin down", api.last_error)
+
+    def test_create_one_never_fails_silently(self):
+        """Both no-callback exit paths of create_one must print the
+        failure (2026-12-18: a bare create_one() swallowed the outage)."""
+        with open(G.__file__, encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertGreaterEqual(src.count("[FAIL] create_one:"), 2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

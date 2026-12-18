@@ -237,6 +237,29 @@ DEFAULT_VERCFG_SIGN = "1.ca0297f5195a4bdf"
 # for every request we send (verified 2026-12-16/17 — OB56_REVERSAL_
 # NOTES.md §30). Every login-family caller pins this constant.
 WIRE_RELEASE_VERSION = "OB55"
+
+
+def _origin_down_hint(resp) -> str:
+    """Classify the auth-cluster outage page.
+
+    loginbp/clientbp front the same origin pool: when it has no healthy
+    backend both hostnames answer 503 with an Apache
+    'No server is available to handle this request' page (observed
+    2026-12-18, both direct and WARP egress — Garena-side, not
+    client-fixable). Tag it so failures are never mistaken for a
+    payload/route problem.
+    """
+    try:
+        if (getattr(resp, "status_code", 0) == 503
+                and b"No server is available"
+                in (getattr(resp, "content", b"") or b"")):
+            return (" [Garena auth origin down: no backend — "
+                    "retry after recovery]")
+    except Exception:
+        pass
+    return ""
+
+
 _REG_LOCK = threading.Lock()
 _LAST_REG_AT = 0.0
 _REG_MIN_GAP = 1.6
@@ -768,7 +791,7 @@ class GarenaClient:
                     time.sleep(wait_s)
                     continue
                 else:
-                    self.last_error = f"guest:register HTTP {resp.status_code}: {resp.text[:120]}"
+                    self.last_error = f"guest:register HTTP {resp.status_code}: {resp.text[:120]}{_origin_down_hint(resp)}"
             except Exception as e:
                 self.last_error = f"guest:register err: {e}"
             time.sleep(0.5 * (att + 1))
@@ -820,7 +843,7 @@ class GarenaClient:
                     time.sleep(3.0 * (att + 1))
                     continue
                 else:
-                    self.last_error = f"token:grant HTTP {resp.status_code}: {resp.text[:120]}"
+                    self.last_error = f"token:grant HTTP {resp.status_code}: {resp.text[:120]}{_origin_down_hint(resp)}"
             except Exception as e:
                 self.last_error = f"token:grant err: {e}"
             time.sleep(0.3 * (att + 1))
@@ -896,7 +919,7 @@ class GarenaClient:
                     if resp.status_code == 200:
                         return cand
                     body_low = resp.text.lower()
-                    self.last_error = f"MajorRegister HTTP {resp.status_code}: {resp.text[:100]}"
+                    self.last_error = f"MajorRegister HTTP {resp.status_code}: {resp.text[:100]}{_origin_down_hint(resp)}"
                     if "dirty" in body_low or "exist" in body_low or "invalid" in body_low:
                         break
                 except Exception as e:
@@ -940,6 +963,8 @@ class GarenaClient:
                         hint = (" (loginbp pre-content reject — ReleaseVersion "
                                 "route gate; wire must stay "
                                 f"{WIRE_RELEASE_VERSION})")
+                    if not hint:
+                        hint = _origin_down_hint(resp)
                     self.last_error = (
                         f"MajorLogin HTTP {resp.status_code}: "
                         f"{resp.text[:100]}{hint}")
@@ -1339,6 +1364,11 @@ class AccountGenerator:
                             "(set HAZU_FORCE_LOGIN=1 to override)")
                         if callback:
                             callback(f"[LOGIN-GUARD] {api.last_error}")
+                        else:
+                            # silent runs made the 2026-12-18 auth-cluster
+                            # outage undiagnosable — always surface it
+                            print(f"[FAIL] create_one: {api.last_error}",
+                                  file=sys.stderr)
                         return None
 
                 # 4. MajorLogin
@@ -1592,6 +1622,11 @@ class AccountGenerator:
             except Exception:
                 time.sleep(0.1)
 
+        # Every failure path above leaves api.last_error set on the
+        # (persistent) client — surface it when no callback exists so a
+        # bare create_one() call can never fail silently again.
+        if not callback and getattr(api, "last_error", ""):
+            print(f"[FAIL] create_one: {api.last_error}", file=sys.stderr)
         return None
 
     @classmethod
