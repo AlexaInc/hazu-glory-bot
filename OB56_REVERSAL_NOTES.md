@@ -212,3 +212,24 @@ until a legitimate live test passes (constraint 9).
 - Conclusion unchanged: server-side restriction (OB55 pool drained +
   OB56 credential endpoints sign-walled). No client-side fix remains
   inside the constraints; OB55 restoration => existing code works.
+
+### §32.2 — Complete endpoint map ("find new endpoints" sweep, 12-18 14:2x)
+Zero-state classification of every candidate. Classes:
+- **Sign-walled (credential)**: /MajorLogin, /Login — SignError1 from
+  X-GA-SV header ALONE (body-independent incl. f18/f10/f2/f3 garbage,
+  GET=POST, all public SV values, all5 frontends). Digit SV -> gate500.
+- **App-500 (no header sign, needs valid payload)**: /MajorRegister,
+  /ChooseNewbieChoice (500 on empty body).
+- **Session-class (401 missing Authorization, sign-free, need game jwt)**:
+  /GetLoginData, /ChooseRegion, /GiveAccountNewbieRoles,
+  /SelectPresetLoadout, /GetPlayerPersonalShow, /Logout.
+- **Public**: /Ping -> 200.
+- **404 (router)**: all V2/new/refresh/token/bootstrap/sign guesses,
+  trailing-slash + case variants (Go '404 page not found').
+Hosts: loginbp/clientbp.ppmainecoonghj + clientbp.freefireind.in +
+client.us.freefiremobile.com + login.advance.freefiremobile.com = SAME
+unified sign-walled gateway. testconnect.garena.com = JSON SSO test env
+(no game auth). authinternal/gop/castle/web.*.api = connection-refused.
+ppmainecoonghj DNS brute (15 names) + CT logs: no hidden auth hosts.
+Conclusion: no credential path exists outside the X-GA-SV sign wall;
+the bot already targets the complete correct endpoint set.
