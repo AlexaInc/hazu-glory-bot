@@ -109,24 +109,24 @@ class TestSGOnlyWire(unittest.TestCase):
                 br.AES_KEY, br.AES_IV, region="BD", typ="OnLine")
             head = bytes.fromhex(pkt[:4])
             self.assertTrue(101 <= head[0] <= 149, pkt[:4])
-            self.assertEqual(head[1], 0x15, pkt[:4])  # SG line
+            self.assertEqual(head[1], 0x07, pkt[:4])  # official SG line (dump)
             self.assertEqual(pkt[28:36], "00000000")  # pad
             ts2 = int(pkt[36:44], 16)
             self.assertLess(abs(time.time() - ts2), 120)  # send-time field
             chat = await br.build_tcp_startup_packet(
                 123456, "tok", int(time.time()),
                 br.AES_KEY, br.AES_IV, region="IND", typ="ChaT")
-            self.assertEqual(bytes.fromhex(chat[:4])[1], 0x15)
+            self.assertEqual(bytes.fromhex(chat[:4])[1], 0x07)
         asyncio.run(run())
 
     def test_keepalive_sg(self):
-        self.assertEqual(asyncio.run(br.send_keep_alive("BD")), b"\x02\x15")
-        self.assertEqual(asyncio.run(br.send_keep_alive("IND")), b"\x02\x15")
+        self.assertEqual(asyncio.run(br.send_keep_alive("BD")), b"\x02\x07")
+        self.assertEqual(asyncio.run(br.send_keep_alive("IND")), b"\x02\x07")
 
     def test_prefixes_sg_line(self):
-        self.assertEqual(br._sq_prefix("05", "BD"), "0515")
-        self.assertEqual(br._sq_prefix("05", "IND"), "0515")
-        self.assertEqual(br._jxe_br_prefix("NA"), "0515")
+        self.assertEqual(br._sq_prefix("05", "BD"), "0507")
+        self.assertEqual(br._sq_prefix("05", "IND"), "0507")
+        self.assertEqual(br._jxe_br_prefix("NA"), "0507")
 
     def test_match_auth_region_byte_sg(self):
         pkt = br.build_match_auth_datagram("jwt", 123, "IND", int(time.time()))
@@ -139,10 +139,10 @@ class TestSGOnlyWire(unittest.TestCase):
                 app.AES_KEY, app.AES_IV, region="IND", typ="OnLine")
             head = bytes.fromhex(pkt[:4])
             self.assertTrue(101 <= head[0] <= 149, pkt[:4])
-            self.assertEqual(head[1], 0x15, pkt[:4])
+            self.assertEqual(head[1], 0x07, pkt[:4])
             self.assertEqual(int(pkt[36:44], 16) != 0, True)  # ts2 present
             ka = await app.send_keep_alive("BD")
-            self.assertEqual(ka, b"\x02\x15")
+            self.assertEqual(ka, b"\x02\x07")
         asyncio.run(run())
 
 

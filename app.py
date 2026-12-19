@@ -258,7 +258,7 @@ REGION_CLIENT_URLS = {
 
 # Regional startup-packet prefixes (BD/ID share one line, IND its own).
 REGION_PREFIX_GROUPS = {
-    "BD": "19", "ID": "19", "IND": "14", "SG": "15",
+    "BD": "19", "ID": "19", "IND": "14", "SG": "07",
     "TH": "15", "VN": "15", "ME": "15", "PK": "15",
     "BR": "15", "NA": "15", "US": "15", "SAC": "15",
 }
@@ -1212,7 +1212,7 @@ async def build_tcp_startup_packet(account_id, token, server_time, key, iv, regi
     ts_hex = f"{int(server_time):08x}"
     enc = (await aes_encrypt(token.encode(), key, iv)).hex()
     enc_len = f"{len(enc)//2:08x}"
-    line = "15"  # SG-only policy: Singapore line
+    line = "07"  # official SG session line (dump 2026-12-19)
     nonce = f"{random.randint(101, 149):02x}"
     if typ == "OnLine":
         ts2_hex = f"{int(time.time()):08x}"
@@ -1222,9 +1222,9 @@ async def build_tcp_startup_packet(account_id, token, server_time, key, iv, regi
 
 async def send_keep_alive(region="BD") -> bytes:
     try:
-        return bytes.fromhex("0215")  # SG-only policy
+        return bytes.fromhex("0207")  # official SG keepalive (dump 2026-12-19)
     except Exception:
-        return bytes.fromhex("0215")
+        return bytes.fromhex("0207")
 
 
 # ==================== HAZU BR RANK SQUAD PACKETS ====================
@@ -1235,7 +1235,7 @@ _BRR_14_11 = "0362625351"
 
 
 def _JXE_br_prefix(region="BD") -> str:
-    return "0515"  # SG-only policy
+    return "0507"  # official SG session line (dump 2026-12-19)
 
 
 def JXE_create_team(key: bytes, iv: bytes, game_version="1.132.21", region="BD") -> bytes:
@@ -1296,7 +1296,7 @@ def JXE_start_match(account_id: int, key: bytes, iv: bytes, region="BD") -> byte
 
 def JXE_get_team(account_id: int, key: bytes, iv: bytes) -> bytes:
     """BR Ranked - refresh squad state."""
-    return create_packet(create_proto({1: 72, 2: {1: int(account_id)}}).hex(), "0515", key, iv)
+    return create_packet(create_proto({1: 72, 2: {1: int(account_id)}}).hex(), "0507", key, iv)
 
 
 def invite_player_in_team(target_uid: int, key: bytes, iv: bytes, region="BD") -> bytes:
@@ -1319,7 +1319,7 @@ def ready_for_game(uid: int, key: bytes, iv: bytes, region="BD") -> bytes:
 
 def team_fresh(account_id: int, key: bytes, iv: bytes) -> bytes:
     fields = {1: 17, 2: {1: int(account_id)}}
-    return create_packet(create_proto(fields).hex(), "0515", key, iv)
+    return create_packet(create_proto(fields).hex(), "0507", key, iv)
 
 
 def start_match_team(account_id: int, key: bytes, iv: bytes, region="BD") -> bytes:
@@ -1367,7 +1367,7 @@ async def start_game_battle_royale(region: str, client_version: str, writer: asy
     hl = hex(plen)[2:]
     hl = hl if len(hl) > 1 else "0" + hl
     reg = str(region or DEFAULT_REGION).upper()
-    pfx = "0319" if reg == "BD" else ("0314" if reg == "IND" else "0315")
+    pfx = "0319" if reg == "BD" else ("0314" if reg == "IND" else "0307")
     final = bytes.fromhex(pfx + "0" * (8 - len(hl)) + hl + enc)
     writer.write(final)
     await writer.drain()

@@ -57,7 +57,7 @@ async def start_bot(uid: int, addrs: str, group_id: str, mode='BR_RANKED'):
     # use the REAL startup packet shape (7xxx envelope) so the mock sees what production sends
     starter = await E.build_tcp_startup_packet(uid, ad['token'], ad['server_time'], KEY, IV, region='SG', typ='OnLine')
     _pb = bytes.fromhex(starter[:4])
-    assert 101 <= _pb[0] <= 149 and _pb[1] == 0x15, starter[:8]
+    assert 101 <= _pb[0] <= 149 and _pb[1] == 0x07, starter[:8]
     E.set_account_launch_profile(uid, mode=mode, player_env='mobile')
     task = asyncio.create_task(E.functional_battle_royale(
         addrs, starter, 'SG', '1.132.21', KEY, IV,

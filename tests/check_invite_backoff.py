@@ -73,7 +73,7 @@ if callable(getattr(E, "join_team_by_code", None)):
     _code = "7654321"
     _pkt = E.join_team_by_code(_code, _k, _iv, region="NA",
                                game_version="1.132.21")
-    check("join frame prefix NA", _pkt[:2] == bytes.fromhex("0515"),
+    check("join frame prefix NA", _pkt[:2] == bytes.fromhex("0507"),
           "prefix=%s" % _pkt[:2].hex())
     _ln = int.from_bytes(_pkt[2:6], "big")
     check("join frame length sane", 32 <= _ln <= 4096 and
@@ -95,9 +95,9 @@ if callable(getattr(E, "join_team_by_code", None)):
     # region param reaches the idc list (NA)
     _idc = _f2m.get(11)
     check("join idc present", isinstance(_idc, list) and len(_idc) == 2)
-    # BD region prefix differs from NA (proves region routing)
+    # SG-only policy: every input shares the official SG line (dump 2026-12-19)
     _pkt_bd = E.join_team_by_code(_code, _k, _iv, region="BD")
-    check("join frame prefix BD", _pkt_bd[:2] == bytes.fromhex("0519"),
+    check("join frame prefix BD", _pkt_bd[:2] == bytes.fromhex("0507"),
           "prefix=%s" % _pkt_bd[:2].hex())
 
 print(f"\nRESULT: {PASS}/{PASS + FAIL} checks passed"

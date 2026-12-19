@@ -1757,7 +1757,7 @@ def create_packet(Pk, N, K, V):
     return bytes.fromhex(N + '0' * pad_len + hexlen + PkEnc)
 
 def _sq_prefix(base, region='BD'):
-    return base + '15'  # SG-only policy: Singapore line
+    return base + '07'  # official SG session line (dump 2026-12-19: KA/OnLine/cmd03 all 0x07)
 OB55_MAP_RESOURCES = [{1: 3, 2: 394}, {1: 4, 2: 391}, {1: 5, 2: 192}, {1: 29, 2: 204}, {1: 22, 2: 120}, {1: 14, 2: 175}, {1: 21}]
 
 def create_team(key, iv, region='BD', game_version='1.132.21', mode=1, match_mode=1):
@@ -1860,7 +1860,7 @@ def jxe_br_create_packet(hex_data, prefix, key, iv):
     return create_packet(hex_data, prefix, key, iv)
 
 def _jxe_br_prefix(region='BD'):
-    return '0515'  # SG-only policy: Singapore line
+    return '0507'  # official SG session line (dump 2026-12-19)
 
 def jxe_br_join_match(account_id, group_id, key, iv, region='BD', game_version='1.132.21', mode_id=1, match_mode=1, cs_flag=0):
     reg = 'SG'  # SG-only policy
@@ -1873,7 +1873,7 @@ def jxe_br_start_match(account_id, key, iv, region='BD'):
     return jxe_br_create_packet(jxe_br_create_proto(fields).hex(), _jxe_br_prefix(reg), key, iv)
 
 def jxe_br_get_team(account_id, key, iv):
-    return jxe_br_create_packet(jxe_br_create_proto({1: 72, 2: {1: int(account_id)}}).hex(), '0515', key, iv)
+    return jxe_br_create_packet(jxe_br_create_proto({1: 72, 2: {1: int(account_id)}}).hex(), '0507', key, iv)
 KaWsAr_create_team = jxe_br_create_team
 KaWsAr_create_proto = jxe_br_create_proto
 KaWsAr_create_packet = jxe_br_create_packet
@@ -2615,7 +2615,7 @@ async def build_tcp_startup_packet(account_id, token, server_time, key, iv, regi
     # ts2 field = the structural delta vs the OB56-era reference -> the
     # server's parser reads garbage lengths and closes (drop loop,
     # run #3). Region line byte keeps our proven BD/IND/SG mapping.
-    line = '19' if reg in ('ID', 'BD') else '14' if reg == 'IND' else '15'
+    line = '19' if reg in ('ID', 'BD') else '14' if reg == 'IND' else '07'
     nonce = f'{random.randint(101, 149):02x}'
     if typ == 'OnLine':
         ts2_hex = f'{int(time.time()):08x}'
@@ -2624,9 +2624,9 @@ async def build_tcp_startup_packet(account_id, token, server_time, key, iv, regi
 
 async def send_keep_alive(region='BD'):
     try:
-        return bytes.fromhex('0215')  # SG-only policy: SG keepalive line
+        return bytes.fromhex('0207')  # official SG keepalive (dump 2026-12-19: 58x 0207)
     except Exception:
-        return bytes.fromhex('0215')
+        return bytes.fromhex('0207')
 BR_HEX = '080112800a0a010110013a110a044944433110aa011a064555524f50453a100a044944433210311a064555524f504540014a0801090a0b1219202758016291090a8001303838463832424630324139363736373032303130313030303030303030303030303031363030303130303135303030323232463937454545304630303030303034363736323531343030303030303030303030303030303030303030303030303030303030303030303030303066663030303030303030636163666131366410241afb02735d5e571400024a775d45414d1a041b1c001f11010449715f4243481a001e1d071c1703004b1a4066785c524570735c51486775421b5c5a4c07504042685a63610816054e19025e75196001477c015165406370195f5547404e4550640103020f1304064863754268676c755f65576e40467e5f0a417a4701026d675d6e73670b1108495a4c6a0b78470b740065645e525a057258425f584a447d4e6759440c11044e7c596d7f4b625f7d04055a47505c4e1d6b5b4107447d7201057d7f0f14084e430457674f7e517d72015172415d027473577c4d615f79535256780911030f4d5e027a797f614165067806505d53777750475e75064257076500460817014e741e7e5078487e7a7c465e7669767153497064605a7376677773550d160148037e18675966787f4c42607a645f577e7b441b460776026b18685d0b110205490060020f70676175654674706671797f41067346677c4e06585e780f15074c57047b40517075415f6364027259674b5b0166407f7340600407770a22047a5d5c52300b3a0a167305067162727516134208312e3133302e3232480350015ae90403626253513635686e556f4e36416456324b796f566c636f477776484f624e56526c4d727073504b4f43654177616848494176795556497273743752737149734a7a786b3247525268377a2f637664626d504f6a73552f79626d38547a4c69586d2f474351696d494b53486833447955726f39515152756c34545350626d6d624b7949565937545671577059455372323646572f59624578507338514f706d317372785455736c30796a434144444d4f34616a654b615753366361496c554b4963797a494e396d52516f715277687939797257476d337a644345337a6a61436f492f5a585233656f65365a42647a64677654636b6b665733356e4d4c6a6a565072564b6433523172756174394e50514150724a5546627859696c4c5a3859707336654d5447666b6649793574666a526c314d4648706b51774c6373374439656378566c41636f374e664f6d2b30654756466c4434744478706771385533595973587645384842502f70666c767a737138316a32524f4d7857437556445442492f684735625462773166456e4249725162762b636144775147696f74554e316d4c4b77734379456f4766706746614251457645672b736a764c4c78704743334c304a5344532f74526169504354553344374e6249306547516651622f5a466f4c36455630775a324d6f583932414c572f5049752f56634663584e70596b356f7966326151416a536971486a2f363276354843644f525551303578754e6171795251625653704654303137655237675255636b4966366c6f447476342b514e4a4670766d74757077707774396a5a5974437a4b56743657726d6e36785837706658456251555434684f3758a201050803108703a201050804108103a20105080510c001a20105081d10cc01a2010408161078a20105080e10af01a201020815'
 
 async def start_game_battle_royale(region, client_version, writer, key, iv):
@@ -2648,7 +2648,7 @@ async def start_game_battle_royale(region, client_version, writer, key, iv):
     hl = hex(plen)[2:]
     hl = hl if len(hl) > 1 else '0' + hl
     reg = str(region).upper() if region else 'BD'
-    pfx = '031900' if reg in ('BD', 'ID') else '031400' if reg == 'IND' else '031500'
+    pfx = '031900' if reg in ('BD', 'ID') else '031400' if reg == 'IND' else '030700'
     final = pfx + '0' * (6 - len(hl)) + hl + enc
     writer.write(bytes.fromhex(final))
     await writer.drain()

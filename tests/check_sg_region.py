@@ -62,13 +62,13 @@ async def prefixes():
     out["team_SG"] = app._JXE_br_prefix("SG")
     return out
 pfx = asyncio.run(prefixes())
-check("SG-only: BD input -> 15-line", pfx["BD"].endswith("15"), pfx["BD"])
-check("SG-only: IND input -> 15-line", pfx["IND"].endswith("15"), pfx["IND"])
-check("SG uses 15-line (SEA)", pfx["SG"].endswith("15"), pfx["SG"])
-check("SG-only: TH input -> 15-line", pfx["TH"].endswith("15"), pfx["TH"])
+check("SG-only: BD input -> 07-line", pfx["BD"].endswith("07"), pfx["BD"])
+check("SG-only: IND input -> 07-line", pfx["IND"].endswith("07"), pfx["IND"])
+check("SG uses 07-line (official dump)", pfx["SG"].endswith("07"), pfx["SG"])
+check("SG-only: TH input -> 07-line", pfx["TH"].endswith("07"), pfx["TH"])
 check("SG-only: every input shares the SG line",
-      {pfx[r][2:] for r in ("BD", "IND", "SG", "TH")} == {"15"}, pfx)
-check("team-create prefix for SG = 0515", pfx["team_SG"] == "0515", pfx["team_SG"])
+      {pfx[r][2:] for r in ("BD", "IND", "SG", "TH")} == {"07"}, pfx)
+check("team-create prefix for SG = 0507", pfx["team_SG"] == "0507", pfx["team_SG"])
 
 # ---------------------------------------------------------------- 4
 print("\n[4] SG login payload fields (proto field 26 = region, 21 = language)")

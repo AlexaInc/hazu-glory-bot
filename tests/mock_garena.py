@@ -42,7 +42,7 @@ def _team_roster_frame(account_id: int, uids: List[int], team_code: str, group_i
         7: str(group_id),
         9: int(account_id),
     })
-    return bytes.fromhex('0515') + inner
+    return bytes.fromhex('0507') + inner
 
 
 class MockGarena:
