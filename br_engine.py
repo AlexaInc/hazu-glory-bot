@@ -7340,20 +7340,42 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         nick = rp.nickname or get_proto_field(dd, 4, f'Player_{acc_id}')
         region = 'SG'  # SG-only policy
         eff_srv_url = _normalize_server_url(eff_srv_url, region)
-        # Login-window Homer equip (2026-12-19 live A/B): clientbp answers
-        # 401 "signature is invalid" to EVERY jwt-authed POST made after the
-        # login chain returns; inside the chain (creation flow,17:56) the
-        # same calls return 200. Arm the flow's equip gate here, where the
-        # token is accepted — never with a mid-flow re-login (burst bans).
+        # Login-window Homer equip (2026-12-19 live A/B, three refutations):
+        # clientbp answers 401 "signature is invalid" to every jwt-authed
+        # POST that opens a NEW connection (fresh GarenaClient session =
+        # the flow attempt; any age; any payload), while the creation flow
+        # got 200 by posting on the SAME keep-alive session that carried
+        # its login chain. send_getlogin just ran on module `client` — post
+        # the two equip calls through it, immediately, to ride that pooled
+        # connection. Never a new session, never a mid-flow relogin (2/2
+        # burst bans today).
         try:
             from guest_generator import GarenaClient as _GCW
             _gcw = _GCW()
-            _eq = await asyncio.to_thread(_gcw.equip_homer, mresp.token, eff_srv_url, rel)
-            if _eq:
+            _hdrs = headers.copy()
+            _hdrs['Authorization'] = f'Bearer {mresp.token}'
+            _hdrs['X-GA-SV'] = str(int(time.time()))
+            _hdrs['ReleaseVersion'] = WIRE_RELEASE_VERSION
+            _base = (eff_srv_url or 'https://clientbp.ppmainecoonghj.com').rstrip('/')
+            _p1 = AES.new(AES_KEY, AES.MODE_CBC, AES_IV).encrypt(
+                pad(create_proto({1: 1}), AES.block_size))
+            _p2 = AES.new(AES_KEY, AES.MODE_CBC, AES_IV).encrypt(
+                pad(create_proto(_gcw.homer_preset_fields()), AES.block_size))
+            _r1 = await client.post(f'{_base}/GiveAccountNewbieRoles',
+                                    headers=_hdrs, data=_p1)
+            await asyncio.sleep(0.4)
+            _r2 = await client.post(f'{_base}/SelectPresetLoadout',
+                                    headers=_hdrs, data=_p2)
+            _ok1 = (_r1.status_code == 200 or
+                    (_r1.status_code == 400 and
+                     b'BR_INVENTORY_PURCHASE_FAIL' in _r1.content))
+            _ok2 = _r2.status_code == 200
+            if _ok1 and _ok2:
                 _HOMER_EQUIPPED.add(str(acc_id))
                 print_info(f'[EQUIP] {acc_id} Homer equip OK (login window)')
             else:
-                print_info(f'[EQUIP] {acc_id} login-window equip status={getattr(_gcw, "last_status", 0)} (non-fatal)')
+                print_info(f'[EQUIP] {acc_id} login-window equip http='
+                           f'{_r1.status_code}/{_r2.status_code} (non-fatal)')
         except Exception as _ewe:
             print_warning(f'[EQUIP] login-window equip error: {_ewe}')
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token, auth_uid=str(uid))
