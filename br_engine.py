@@ -2428,6 +2428,12 @@ async def network_log_worker():
         await asyncio.sleep(120)
 
 
+# X-GA-SV values actually used for each issued jwt (session coherence:
+# GetLoginData must present the SAME SV the jwt was minted under — see
+# send_getlogin).
+_MAJORLOGIN_SV: dict = {}
+
+
 async def send_majorlogin(data, release_version, server_url, uid=None):
     global LAST_LOGIN_ERROR
     LAST_LOGIN_ERROR = ''
@@ -2475,6 +2481,7 @@ async def send_majorlogin(data, release_version, server_url, uid=None):
                         mark_account_banned(uid, c, 'majorlogin')
                     return 'BANNED'
                 if m.region and m.token:
+                    _MAJORLOGIN_SV[str(m.token)] = str(hdrs.get('X-GA-SV') or '')
                     return m
             except Exception:
                 continue
@@ -2494,33 +2501,22 @@ async def send_getlogin(data, base_url, token, release_version):
         # live route (OB56 = 500/401 signature-invalid). Pin regardless of
         # the config-derived caller value.
         hdrs['ReleaseVersion'] = WIRE_RELEASE_VERSION
-        hdrs['X-GA-SV'] = str(int(time.time()))
+        # Session-coherence probe (19:44-19:59 x12: 401/503 with a fresh
+        # ts): reuse the EXACT X-GA-SV this jwt was issued under in
+        # MajorLogin — same value, same session, no derivation involved.
+        hdrs['X-GA-SV'] = (_MAJORLOGIN_SV.get(str(token))
+                            or str(int(time.time())))
         # Header parity with guest_generator.get_login_data (the builder
         # that completed GetLoginData in the17:56 creation chain): that
-        # request carried X-EP-Counter: 1; without it clientbp answers
-        # 401 "signature is invalid" (live 19:44, all four accounts).
+        # request carried X-EP-Counter: 1.
         hdrs['X-EP-Counter'] = '1'
         hdrs['Authorization'] = f'Bearer {token}'
-        try:
-            from urllib.parse import urlparse as _urlp
-            hdrs['Host'] = _urlp(base_url).hostname or 'clientbp.ppmainecoonghj.com'
-        except Exception:
-            hdrs['Host'] = 'clientbp.ppmainecoonghj.com'
+        # No explicit Host: httpx derives it from the URL (a user Host
+        # risks a duplicate header on the wire).
         r = await client.post(url, headers=hdrs, data=data)
         if r.status_code != 200:
-            # §33 route evidence (in-code note above): clientbp answers
-            # 401 "signature is invalid" to GetLoginData on the OB56
-            # route while OB55 is the live one - observed live 19:44-19:52
-            # x12 with correct jwt payload + full header parity. Retry
-            # once on the live route; the game version itself stays OB56
-            # everywhere else (standing order).
-            hdrs['ReleaseVersion'] = 'OB55'
-            hdrs['X-GA-SV'] = str(int(time.time()))
-            r = await client.post(url, headers=hdrs, data=data)
-            if r.status_code == 200:
-                print_info('[GETLOGIN] OB56 route refused -> OB55 route OK')
-        if r.status_code != 200:
             print_error(f'[GETLOGIN] HTTP {r.status_code} url={url} '
+                        f'sv={hdrs.get("X-GA-SV")} '
                         f'body={bytes(r.content or b"")[:80]!r}')
             return None
         c = r.content
