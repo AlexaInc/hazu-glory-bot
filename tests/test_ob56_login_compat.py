@@ -245,14 +245,28 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         import thunderFF_pb2 as T
         m = T.GetLoginDataRes()
         m.functional_addrs = "202.81.106.94:39699"
-        fake = _RecordingAsyncClient(post_resp=_FakeAsyncResp(200, m.SerializeToString()))
-        self._save(E, "client")
-        E.client = fake
-        out = asyncio.run(E.send_getlogin(b"data", "jwt",
+
+        class _FakeSyncResp:
+            def __init__(self, status, content):
+                self.status_code = status
+                self.content = content
+
+        class _FakeSession:
+            def __init__(self):
+                self.calls = []
+
+            def post(self, url, headers=None, data=None, **kw):
+                self.calls.append({"url": url, "headers": dict(headers or {})})
+                return _FakeSyncResp(200, m.SerializeToString())
+
+        fake_sess = _FakeSession()
+        self._save(E, "_get_getlogin_session")
+        E._get_getlogin_session = lambda: fake_sess
+        out = asyncio.run(E.send_getlogin(b"data",
                                           "https://clientbp.ppmainecoonghj.com",
-                                          "OB56"))
+                                          "jwt", "OB56"))
         self.assertIsNotNone(out)
-        h = fake.calls[0]["headers"]
+        h = fake_sess.calls[0]["headers"]
         self.assertEqual(h.get("ReleaseVersion"), "OB56")
 
     def test_engine_send_ping_pinned(self):
