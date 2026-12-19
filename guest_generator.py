@@ -61,7 +61,6 @@ class Config:
     URL_MAJOR_LOGIN = "https://loginbp.ppmainecoonghj.com/MajorLogin"
     URL_MAJOR_REGISTER = "https://loginbp.ppmainecoonghj.com/MajorRegister"
     URL_NEWBIE_CHOICE = "https://loginbp.ppmainecoonghj.com/ChooseNewbieChoice"
-    URL_GETLOGIN_IND = "https://clientbp.freefireind.in/GetLoginData"
 
     REGION_LANG = {"SG": "en"}  # SG-only policy
 
@@ -1538,8 +1537,10 @@ class AccountGenerator:
 
                 if not server_url_raw:
                     continue
-                if region.upper() == "IND" and ("client.ind.freefiremobile.com" in str(server_url_raw) or "ppmainecoonghj.com" in str(server_url_raw)):
-                    server_url_raw = "https://clientbp.freefireind.in"
+                if "ppmainecoonghj.com" not in str(server_url_raw):
+                    # SG-only policy: any other host (e.g. an IND cluster
+                    # hint from the server) resolves to the Global clientbp.
+                    server_url_raw = "https://clientbp.ppmainecoonghj.com"
 
                 # The login JWT is authoritative: it carries the game account
                 # id and the region the server noted the account into.
@@ -1654,8 +1655,8 @@ class AccountGenerator:
 
                 level = 1
                 exp = 0
-                func_addrs = "" if region.upper() == "IND" else "202.81.106.94:39699"
-                info_addrs = "" if region.upper() == "IND" else "202.81.106.13:39801"
+                func_addrs = "202.81.106.94:39699"   # Garena SG (SG-only)
+                info_addrs = "202.81.106.13:39801"
 
                 if active_mode:
                     # In-Game Activation Handshake (GetLoginData)
@@ -1713,7 +1714,7 @@ class AccountGenerator:
                         "date_created": now_str(),
                         "jwt_token": jwt_token,
                         "server_url": ("https://clientbp.ppmainecoonghj.com"
-                                       if "freefireind" in str(server_url_raw)
+                                       if "ppmainecoonghj.com" not in str(server_url_raw)
                                        else server_url_raw),  # SG-only
                         "functional_addrs": func_addrs,
                         "informational_addrs": info_addrs,
@@ -1741,7 +1742,7 @@ class AccountGenerator:
                         "date_created": now_str(),
                         "jwt_token": jwt_token,
                         "server_url": ("https://clientbp.ppmainecoonghj.com"
-                                       if "freefireind" in str(server_url_raw)
+                                       if "ppmainecoonghj.com" not in str(server_url_raw)
                                        else server_url_raw),  # SG-only
                         "functional_addrs": "202.81.106.94:39699",
                         "informational_addrs": "202.81.106.13:39801",

@@ -30,7 +30,6 @@ ctx.verify_mode = ssl.CERT_NONE
 HOSTS = [
     "loginbp.ppmainecoonghj.com",
     "clientbp.ppmainecoonghj.com",
-    "clientbp.freefireind.in",
     "client.us.freefiremobile.com",
     "login.advance.freefiremobile.com",
 ]

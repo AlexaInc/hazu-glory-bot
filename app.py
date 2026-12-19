@@ -251,13 +251,8 @@ def _clean_region(region: str, fallback: str = DEFAULT_REGION) -> str:
     return reg if reg in SUPPORTED_REGIONS else fallback
 
 REGION_CLIENT_URLS = {
-    "IND": "https://clientbp.freefireind.in",
-    "BR": "https://client.us.freefiremobile.com",
-    "US": "https://client.us.freefiremobile.com",
-    "NA": "https://client.us.freefiremobile.com",
-    "SAC": "https://client.us.freefiremobile.com",
-    # SG is served by the SEA client; login host is resolved from GetLoginData,
-    # this entry is only the fallback default.
+    # SG-only policy (user order 2026-12-19): Singapore is the bot's ONLY
+    # region; every HTTP call resolves to the live Global clientbp host.
     "SG": "https://clientbp.ppmainecoonghj.com",  # live Global clientbp
 }
 
@@ -273,13 +268,13 @@ def _default_client_url(region: str = DEFAULT_REGION) -> str:
     return REGION_CLIENT_URLS.get(str(region or DEFAULT_REGION).upper(), "https://clientbp.ppmainecoonghj.com")
 
 
-def _normalize_server_url(url: Optional[str], region: str = "BD") -> str:
-    reg = str(region or DEFAULT_REGION).upper()
+def _normalize_server_url(url: Optional[str], region: str = "SG") -> str:
     u = str(url or "").strip().rstrip("/")
-    if reg == "IND":
-        if not u or "client.ind.freefiremobile.com" in u or "ppmainecoonghj.com" in u:
-            return "https://clientbp.freefireind.in"
-    return u or _default_client_url(reg)
+    # SG-only policy: only the Global clientbp host is ever accepted; any
+    # other value (IND/NA host, empty) resolves to the SG endpoint.
+    if u and "ppmainecoonghj.com" in u:
+        return u
+    return _default_client_url("SG")
 
 
 _sessions: Dict[str, dict] = {}

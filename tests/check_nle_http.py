@@ -82,7 +82,9 @@ ok = _run(c)
 urls = [x['url'] for x in c.calls]
 check('url_two_paths', urls == [
     'https://nanetwork.ggpolarbear.com/NetworkLogEvent',
-    'https://nanetwork.ggpolarbear.com/LogEvent'], str(urls))
+    'https://nanetwork.ggpolarbear.com/LogEvent',
+    'https://nanetwork.ggblueshark.com/NetworkLogEvent',
+    'https://nanetwork.ggblueshark.com/LogEvent'], str(urls))
 check('server_url_never_used',
       all('cluster.example.invalid' not in u for u in urls), str(urls))
 check('no_double_slash', all('//' not in u.replace('https://', '')
@@ -113,7 +115,7 @@ finally:
 # ------------------------------------------------------------------
 # 2. HTTP method = POST (official UnityWebRequest ctor arg "POST")
 # ------------------------------------------------------------------
-check('method_post_via_client_post', len(c.calls) == 2)  # post() only
+check('method_post_via_client_post', len(c.calls) == 4)  # post() only: 2 paths x 2 hosts
 
 # ------------------------------------------------------------------
 # 3. header construction — official default set, exact membership
@@ -208,7 +210,7 @@ E._NLE_LOGGED.clear()
 c503 = FakeClient(503, 'upstream unavailable')
 ok503 = _run(c503)
 check('503_returns_false', ok503 is False)
-check('503_cached_for_retry', len(E._NLE_FAILED) == 2,  # both paths
+check('503_cached_for_retry', len(E._NLE_FAILED) == 4,  # both paths x both hosts
       str(len(E._NLE_FAILED)))
 
 E._NLE_FAILED.clear()

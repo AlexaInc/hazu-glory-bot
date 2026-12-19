@@ -1195,12 +1195,7 @@ def cache_get(uid):
     if _ca_g <= 0 or time.time() - _ca_g > TOKEN_CACHE_TTL:
         cache_invalidate(uid)
         return None
-    _reg_c = str(e.get('region') or 'BD').upper()
-    _srv_c = str(e.get('server_url') or '')
-    _faddr_c = str(e.get('functional_addrs') or '')
-    if _reg_c == 'IND' and ('client.ind.freefiremobile.com' in _srv_c or not _faddr_c or _faddr_c == '202.81.106.94:39699'):
-        cache_invalidate(uid)
-        return None
+    _reg_c = str(e.get('region') or 'SG').upper()  # SG-only policy
     e['server_url'] = _normalize_server_url(e.get('server_url'), _reg_c)
     e['login_host'] = _normalize_server_url(e.get('login_host') or e['server_url'], _reg_c)
     if str(e.get('account_id', '')).isdigit():
@@ -5314,20 +5309,15 @@ def _get_region_from_jwt(jwt_token):
         return 'ID'
 
 def _get_region_url(region):
-    r = str(region or '').upper()
-    if r == 'IND':
-        return 'https://clientbp.freefireind.in'
-    if r in ('BR', 'US', 'NA'):
-        return 'https://client.us.freefiremobile.com'
+    # SG-only policy: Singapore is the bot's ONLY region.
     return 'https://clientbp.ppmainecoonghj.com'
 
 def _normalize_server_url(url, region=''):
-    r = str(region or '').upper()
     u = str(url or '').strip().rstrip('/')
-    if r == 'IND':
-        if not u or 'client.ind.freefiremobile.com' in u or 'ppmainecoonghj.com' in u:
-            return 'https://clientbp.freefireind.in'
-    return u or _get_region_url(r)
+    # SG-only policy: only the Global clientbp host is ever accepted.
+    if u and 'ppmainecoonghj.com' in u:
+        return u
+    return _get_region_url(region)
 
 def _create_clan_payload(clan_id):
     try:
