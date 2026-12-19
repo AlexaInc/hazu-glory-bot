@@ -5292,6 +5292,20 @@ async def start_startup_safe(fn):
     except Exception:
         pass
 
+def _jwt_lock_region(jwt_token):
+    """Server-signed region binding from the login JWT (lock_region,
+    fallback note_region/noti_region). Empty when the claims carry no
+    binding — callers must not confuse that with a real 'ID' lock."""
+    try:
+        p = jwt_token.split('.')[1]
+        p += '=' * (-len(p) % 4)
+        d = json.loads(base64.urlsafe_b64decode(p))
+        return str(d.get('lock_region') or d.get('note_region')
+                   or d.get('noti_region') or '').upper()
+    except Exception:
+        return ''
+
+
 def _get_region_from_jwt(jwt_token):
     try:
         p = jwt_token.split('.')[1]
@@ -7320,6 +7334,13 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         if mresp is None:
             return None
         eff_region = mresp.region or region_hint or get_proto_field(None, 3, 'ID')
+        # The JWT lock_region is the server's binding (geo-lock: an LK IP
+        # registers IND-locked). The launch region is only a preference —
+        # forcing it onto the gateway wire makes the server RST every
+        # session (WinError 10054/64, dropped-3x loop, live 2026-12-19).
+        _lock = _jwt_lock_region(mresp.token)
+        if _lock:
+            eff_region = _lock
         eff_srv_url = _normalize_server_url(mresp.url, eff_region)
         gl = await send_getlogin(lpd_gl or lpd, eff_srv_url, mresp.token, rel)
         if gl is None:
