@@ -2503,6 +2503,8 @@ async def send_getlogin(data, base_url, token, release_version):
             hdrs['Host'] = 'clientbp.ppmainecoonghj.com'
         r = await client.post(url, headers=hdrs, data=data)
         if r.status_code != 200:
+            print_error(f'[GETLOGIN] HTTP {r.status_code} url={url} '
+                        f'body={bytes(r.content or b"")[:80]!r}')
             return None
         c = r.content
         rp = thunderFF_pb2.GetLoginDataRes()
@@ -2534,7 +2536,8 @@ async def send_getlogin(data, base_url, token, release_version):
         except Exception:
             pass
         return (rp, dd)
-    except Exception:
+    except Exception as _ge:
+        print_error(f'[GETLOGIN] exception {_ge!r}')
         return None
 
 async def send_ping(account_id, token, release_version, ping_url=None):
