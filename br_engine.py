@@ -7289,12 +7289,14 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         lang_hint = REGION_LANG.get(region_hint, 'en')
         vc = await version_config(region_hint)
         if not vc:
+            LAST_LOGIN_ERROR = 'version_config failed'
             return None
         rel, cv, su, _gop_1, _app_ver = vc
         tg = await get_access_token(uid, password)
         if tg == 'BANNED':
             return 'BANNED'
         if not tg:
+            LAST_LOGIN_ERROR = 'access_token (SSO) failed'
             return None
         oid, at, pf = tg
         dev = get_device_for_account(uid)
@@ -7306,6 +7308,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         except Exception:
             lpd = await build_majorlogin_payload(oid, at, pf, cv, dev, region=region_hint)
         if not lpd:
+            LAST_LOGIN_ERROR = 'majorlogin payload build failed'
             return None
         # SAFEGUARD (ban root-cause, see report): all6 observed
         # "protection bypass" bans happened at a full MajorLogin while the
@@ -7331,6 +7334,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         if mresp == 'BANNED':
             return 'BANNED'
         if mresp is None:
+            LAST_LOGIN_ERROR = LAST_LOGIN_ERROR or 'MajorLogin returned no session'
             return None
         eff_region = 'SG'  # SG-only policy: server/hint regions ignored
         # The JWT lock_region is the server's binding (geo-lock: an LK IP
@@ -7343,6 +7347,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         eff_srv_url = _normalize_server_url(mresp.url, eff_region)
         gl = await send_getlogin(lpd_gl or lpd, eff_srv_url, mresp.token, rel)
         if gl is None:
+            LAST_LOGIN_ERROR = 'GetLoginData failed'
             return None
         rp, dd = gl
         # MajorLogin field 1 occasionally comes back empty; the JWT claims
@@ -7665,7 +7670,7 @@ async def account_loop_guest(uid, password, region_override=None, clan_override=
                     pass
                 break
             if not ad:
-                print_error(f'Login failed {uid}, retry 2s')
+                print_error(f'Login failed {uid} ({LAST_LOGIN_ERROR or "no-detail"}), retry 2s')
                 try:
                     bot_state.update_status(str(uid), 'ERROR')
                 except Exception:
