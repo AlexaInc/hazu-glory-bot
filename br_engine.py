@@ -2508,6 +2508,18 @@ async def send_getlogin(data, base_url, token, release_version):
             hdrs['Host'] = 'clientbp.ppmainecoonghj.com'
         r = await client.post(url, headers=hdrs, data=data)
         if r.status_code != 200:
+            # §33 route evidence (in-code note above): clientbp answers
+            # 401 "signature is invalid" to GetLoginData on the OB56
+            # route while OB55 is the live one - observed live 19:44-19:52
+            # x12 with correct jwt payload + full header parity. Retry
+            # once on the live route; the game version itself stays OB56
+            # everywhere else (standing order).
+            hdrs['ReleaseVersion'] = 'OB55'
+            hdrs['X-GA-SV'] = str(int(time.time()))
+            r = await client.post(url, headers=hdrs, data=data)
+            if r.status_code == 200:
+                print_info('[GETLOGIN] OB56 route refused -> OB55 route OK')
+        if r.status_code != 200:
             print_error(f'[GETLOGIN] HTTP {r.status_code} url={url} '
                         f'body={bytes(r.content or b"")[:80]!r}')
             return None
@@ -7368,8 +7380,10 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
                 device_profile=_dev2 if isinstance(_dev2, dict) else None,
                 jwt_token=mresp.token,
             )
-        except Exception:
-            pass  # fall back to the pre-login payload
+            print_info(f'[GETLOGIN] payload rebuilt with jwt (len={len(lpd_gl)})')
+        except Exception as _bre:
+            print_warning(f'[GETLOGIN] jwt payload rebuild failed: {_bre!r}'
+                          ' (falling back to pre-login payload)')
         gl = await send_getlogin(lpd_gl or lpd, eff_srv_url, mresp.token, rel)
         if gl is None:
             LAST_LOGIN_ERROR = 'GetLoginData failed'
