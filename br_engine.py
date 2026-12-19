@@ -2624,11 +2624,18 @@ async def build_tcp_startup_packet(account_id, token, server_time, key, iv, regi
     enc = (await aes_encrypt(token.encode(), key, iv)).hex()
     enc_len = f'{len(enc) // 2:08x}'
     reg = str(region).upper() if region else 'BD'
+    # OB56 gateway envelope (REF tcp-vip xAuThSTarTuP): nonce byte in
+    # 101..149 + region line byte; OnLine carries a SECOND timestamp
+    # (send-time, ts2) between the pad and the cipher length. The missing
+    # ts2 field = the structural delta vs the OB56-era reference -> the
+    # server's parser reads garbage lengths and closes (drop loop,
+    # run #3). Region line byte keeps our proven BD/IND/SG mapping.
+    line = '19' if reg in ('ID', 'BD') else '14' if reg == 'IND' else '15'
+    nonce = f'{random.randint(101, 149):02x}'
     if typ == 'OnLine':
-        pfx = '7219' if reg in ('ID', 'BD') else '7214' if reg == 'IND' else '7215'
-        return f'{pfx}{uid_hex}{ts_hex}00000000{enc_len}{enc}'
-    pfx = '9219' if reg in ('ID', 'BD') else '9214' if reg == 'IND' else '9215'
-    return f'{pfx}{uid_hex}{ts_hex}{enc_len}{enc}'
+        ts2_hex = f'{int(time.time()):08x}'
+        return f'{nonce}{line}{uid_hex}{ts_hex}00000000{ts2_hex}{enc_len}{enc}'
+    return f'{nonce}{line}{uid_hex}{ts_hex}{enc_len}{enc}'
 
 async def send_keep_alive(region='BD'):
     try:

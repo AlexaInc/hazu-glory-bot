@@ -159,7 +159,7 @@ class MockGarena:
                 buf.extend(chunk)
                 while buf:
                     first = buf[0]
-                    if first == 0x72 or first == 0x92:
+                    if first in (0x72, 0x92) or (0x65 <= first <= 0x95):
                         # startup packet: uid is plaintext at hex chars 4..20
                         if len(buf) < 20:
                             break
