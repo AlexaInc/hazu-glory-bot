@@ -2433,6 +2433,18 @@ async def network_log_worker():
 # send_getlogin).
 _MAJORLOGIN_SV: dict = {}
 
+# Requests session for clientbp session-class POSTs (transport parity
+# with the proven creation chain; created lazily at first use).
+_GETLOGIN_SESSION = None
+
+
+def _get_getlogin_session():
+    global _GETLOGIN_SESSION
+    if _GETLOGIN_SESSION is None:
+        import requests as _rq
+        _GETLOGIN_SESSION = _rq.Session()
+    return _GETLOGIN_SESSION
+
 
 async def send_majorlogin(data, release_version, server_url, uid=None):
     global LAST_LOGIN_ERROR
@@ -2511,9 +2523,14 @@ async def send_getlogin(data, base_url, token, release_version):
         # request carried X-EP-Counter: 1.
         hdrs['X-EP-Counter'] = '1'
         hdrs['Authorization'] = f'Bearer {token}'
-        # No explicit Host: httpx derives it from the URL (a user Host
-        # risks a duplicate header on the wire).
-        r = await client.post(url, headers=hdrs, data=data)
+        # Transport parity (2026-12-1920:06: still 401 after payload,
+        # header, SV and Host fixes - the one remaining delta vs the
+        #17:56 creation chain that got clientbp 200s is the HTTP stack:
+        # creation ran on python-requests (GarenaClient.session), the bot
+        # on httpx. Same headers, same payload, requests transport.
+        r = await asyncio.to_thread(
+            lambda: _get_getlogin_session().post(
+                url, headers=hdrs, data=data, verify=False, timeout=10))
         if r.status_code != 200:
             print_error(f'[GETLOGIN] HTTP {r.status_code} url={url} '
                         f'sv={hdrs.get("X-GA-SV")} '
