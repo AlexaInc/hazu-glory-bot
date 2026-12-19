@@ -2942,6 +2942,9 @@ _LAYOUT_CACHE: Dict[str, Tuple[list, list]] = {}
 # account ids whose Homer loadout (character102000037 + skill5506) has been
 # confirmed equipped this process — CS-only, populated by the pre-queue pass.
 _HOMER_EQUIPPED: set = set()
+# acc_ids whose login-window Give/Select came back 401 (state beats the
+# rolling600-line log buffer - the flow's equip gate reads this).
+_EQUIP_401_SEEN: set = set()
 
 def _sync_layouts_from_mask(mask):
     ms = str(mask).strip()
@@ -7464,6 +7467,8 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
             else:
                 _b1 = bytes(_r1.content or b'')[:90]
                 _b2 = bytes(_r2.content or b'')[:90]
+                if _r1.status_code == 401 or _r2.status_code == 401:
+                    _EQUIP_401_SEEN.add(str(acc_id))
                 print_info(f'[EQUIP] {acc_id} login-window equip http='
                            f'{_r1.status_code}/{_r2.status_code} '
                            f'b1={_b1!r} b2={_b2!r} (non-fatal)')

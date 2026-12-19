@@ -787,15 +787,22 @@ class FlowRunner:
                 # a wire/gate issue, not missing account state. Homer is
                 # a loadout preset; match spawn has no proven dependency
                 # on it. Record warn and keep observing the match path.
-                # scan ALL logs, not just since team_up: the login-window
-                # attempt prints during LAUNCH (pre-formation) and is the
-                # evidence that matters.
-                _all_lines = [str(x.get("message") or "")
-                              for x in ((self.bot_state.logs or [])
-                                        if self.bot_state else [])]
-                _sig401 = any("login-window equip http=401" in m
-                              or ("[EQUIP]" in m and "401" in m)
-                              for m in (_all_lines + equip_lines))
+                # STATE first: bot_state.logs rolls at600 entries - the
+                # launch-window markers are long evicted by the time this
+                # stage evaluates (live20:37). br_engine latches every
+                # login-window 401 into _EQUIP_401_SEEN. Log scan kept
+                # as a secondary (fresh-buffer) signal.
+                try:
+                    _sig401 = bool(getattr(_Barmed, "_EQUIP_401_SEEN", set()))
+                except Exception:
+                    _sig401 = False
+                if not _sig401:
+                    _all_lines = [str(x.get("message") or "")
+                                  for x in ((self.bot_state.logs or [])
+                                            if self.bot_state else [])]
+                    _sig401 = any("login-window equip http=401" in m
+                                  or ("[EQUIP]" in m and "401" in m)
+                                  for m in (_all_lines + equip_lines))
                 if _sig401:
                     self._set(
                         "equip_homer", "warn",
