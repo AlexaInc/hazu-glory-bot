@@ -1409,6 +1409,21 @@ def cache_invalidate(uid):
         del cache[str(uid)]
         _save_token_cache(cache)
 
+
+# One-shot "next login must be a real chain" set (2026-12-19): token-cache
+# invalidation alone is not enough — cache_get() falls back to accounts.json
+# and a date_created inside TOKEN_CACHE_TTL serves a cached jwt, skipping
+# the login chain (and the login-window Homer equip) entirely. The test
+# flow arms these uids right before spawning squad workers; the FIRST
+# process_account_uid_PASS call for each uid consumes the mark, does one
+# paced MajorLogin, and every later reconnect uses the fresh cache.
+_FORCE_FRESH_UIDS: set = set()
+
+
+def force_fresh_once(uid):
+    """Mark uid so its next login performs a real MajorLogin chain."""
+    _FORCE_FRESH_UIDS.add(str(uid))
+
 def _update_cache_profile(data, level, exp):
     try:
         keys = []
@@ -7247,7 +7262,11 @@ async def refresh_account_profile(ad_or_uid):
 
 async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=False):
     global LAST_LOGIN_ERROR
-    cached = None if force_fresh else cache_get(uid)
+    _ff = force_fresh or (str(uid) in _FORCE_FRESH_UIDS)
+    if str(uid) in _FORCE_FRESH_UIDS:
+        _FORCE_FRESH_UIDS.discard(str(uid))   # one-shot: one MajorLogin per run
+        cache_invalidate(uid)
+    cached = None if _ff else cache_get(uid)
     if cached and cached.get('token') and cached.get('access_token'):
         if DEBUG_TEAM_PACKETS:
             print_success(f'[CACHE] {uid} loaded')
@@ -7352,6 +7371,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         try:
             from guest_generator import GarenaClient as _GCW
             _gcw = _GCW()
+            print_info(f'[EQUIP] {acc_id} login-window attempt (conn-ride)')
             _hdrs = headers.copy()
             _hdrs['Authorization'] = f'Bearer {mresp.token}'
             _hdrs['X-GA-SV'] = str(int(time.time()))
@@ -7374,8 +7394,11 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
                 _HOMER_EQUIPPED.add(str(acc_id))
                 print_info(f'[EQUIP] {acc_id} Homer equip OK (login window)')
             else:
+                _b1 = bytes(_r1.content or b'')[:90]
+                _b2 = bytes(_r2.content or b'')[:90]
                 print_info(f'[EQUIP] {acc_id} login-window equip http='
-                           f'{_r1.status_code}/{_r2.status_code} (non-fatal)')
+                           f'{_r1.status_code}/{_r2.status_code} '
+                           f'b1={_b1!r} b2={_b2!r} (non-fatal)')
         except Exception as _ewe:
             print_warning(f'[EQUIP] login-window equip error: {_ewe}')
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token, auth_uid=str(uid))

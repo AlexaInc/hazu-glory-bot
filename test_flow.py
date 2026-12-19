@@ -653,11 +653,14 @@ class FlowRunner:
             pass
         # Real login required: the login window is the only place clientbp
         # accepts the Homer equip (401 outside it). Invalidate squad caches
-        # so each worker performs exactly one paced MajorLogin per run.
+        # AND arm the one-shot force-fresh marks so each worker performs
+        # exactly one paced MajorLogin per run (cache_get's accounts.json
+        # fallback would otherwise serve a cached jwt and skip the chain).
         try:
             import br_engine as _Bfe
             for _u in self.squad_uids:
                 _Bfe.cache_invalidate(_u)
+                _Bfe.force_fresh_once(_u)
         except Exception:
             pass
         team = build_team_dict(mode, selected, self._clan_for_mode())
