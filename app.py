@@ -137,25 +137,14 @@ HEX_KEY = "2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3"
 API_KEY = HEX_KEY.encode()
 
 REGION_LANG = {
-    "ME": "ar", "IND": "hi", "ID": "id", "VN": "vi", "TH": "th", "BD": "bn",
-    "PK": "ur", "TW": "zh", "RU": "ru", "SAC": "es", "BR": "pt", "NA": "en",
-    "SG": "en", "US": "en"
+    "SG": "en"  # SG-only policy
 }
 
 # ---------------------------------------------------------------
 # HAZU SUPPORTED REGIONS (launch selector) — 10 regions incl. SG
 # ---------------------------------------------------------------
 SUPPORTED_REGIONS = [
-    "BD",   # Bangladesh
-    "IND",  # India
-    "ID",   # Indonesia
-    "ME",   # Middle East
-    "PK",   # Pakistan
-    "VN",   # Vietnam
-    "TH",   # Thailand
-    "BR",   # Brazil
-    "NA",   # North America
-    "SG",   # Singapore   <-- added
+    "SG",   # Singapore (SG-only policy: all other regions removed permanently)
 ]
 DEFAULT_REGION = "SG"
 
@@ -1228,20 +1217,19 @@ async def build_tcp_startup_packet(account_id, token, server_time, key, iv, regi
     ts_hex = f"{int(server_time):08x}"
     enc = (await aes_encrypt(token.encode(), key, iv)).hex()
     enc_len = f"{len(enc)//2:08x}"
-    reg = str(region).upper() if region else "BD"
+    line = "15"  # SG-only policy: Singapore line
+    nonce = f"{random.randint(101, 149):02x}"
     if typ == "OnLine":
-        pfx = "7219" if reg in ("BD", "ID") else ("7214" if reg == "IND" else "7215")
-        return f"{pfx}{uid_hex}{ts_hex}00000000{enc_len}{enc}"
-    pfx = "9219" if reg in ("BD", "ID") else ("9214" if reg == "IND" else "9215")
-    return f"{pfx}{uid_hex}{ts_hex}{enc_len}{enc}"
+        ts2_hex = f"{int(time.time()):08x}"
+        return f"{nonce}{line}{uid_hex}{ts_hex}00000000{ts2_hex}{enc_len}{enc}"
+    return f"{nonce}{line}{uid_hex}{ts_hex}{enc_len}{enc}"
 
 
 async def send_keep_alive(region="BD") -> bytes:
     try:
-        reg = str(region).upper() if region else "BD"
-        return bytes.fromhex("0219" if reg in ("BD", "ID") else ("0214" if reg == "IND" else "0215"))
+        return bytes.fromhex("0215")  # SG-only policy
     except Exception:
-        return bytes.fromhex("0219")
+        return bytes.fromhex("0215")
 
 
 # ==================== HAZU BR RANK SQUAD PACKETS ====================
@@ -1252,12 +1240,7 @@ _BRR_14_11 = "0362625351"
 
 
 def _JXE_br_prefix(region="BD") -> str:
-    reg = str(region or DEFAULT_REGION).upper()
-    if reg == "IND":
-        return "0514"
-    if reg == "BD":
-        return "0519"
-    return "0515"
+    return "0515"  # SG-only policy
 
 
 def JXE_create_team(key: bytes, iv: bytes, game_version="1.132.21", region="BD") -> bytes:
@@ -2065,7 +2048,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
                              clan_override: Optional[str] = None, group_id: str = "default"):
     uid_str = str(account_data["uid"])
     account_id = str(account_data.get("account_id") or uid_str)
-    region = (region_override or account_data.get("region") or DEFAULT_REGION).upper()
+    region = "SG"  # SG-only policy
 
     bot_state.register_account(
         uid=uid_str,

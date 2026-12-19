@@ -113,7 +113,7 @@ async def start_web_dashboard(*a, **k):
     return None
 HEX_KEY = '2ee44819e9b4598845141067b281621874d0d5d7af9d8f7e00c1e54715b7d1e3'
 API_KEY = HEX_KEY.encode()
-REGION_LANG = {'ME': 'ar', 'IND': 'hi', 'ID': 'id', 'VN': 'vi', 'TH': 'th', 'BD': 'bn', 'PK': 'ur', 'TW': 'zh', 'RU': 'ru', 'SAC': 'es', 'BR': 'pt', 'NA': 'pt', 'SG': 'en', 'US': 'pt'}
+REGION_LANG = {'SG': 'en'}  # SG-only policy (user order 2026-12-19)
 WEB_HOST = '0.0.0.0'
 WEB_PORT = 20333
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -221,7 +221,7 @@ ANTI_AFK_MAX_INTERVAL = 3.5
 # ~78-123s after queueing once these caps exceeded the pool tick.
 MATCH_SEARCH_TIMEOUT = 180.0
 MATCH_WATCHDOG_CHECK = 10.0
-REGION_ROTATION_LIST = ['ID', 'SG', 'TH', 'MY', 'VN', 'PH']
+REGION_ROTATION_LIST = ['SG']  # SG-only policy: Singapore is the only region
 REGION_ROTATE_EVERY_N = 2
 MAX_SEARCH_ATTEMPTS = 24
 SAFE_PLAY_MODE = True
@@ -1762,12 +1762,7 @@ def create_packet(Pk, N, K, V):
     return bytes.fromhex(N + '0' * pad_len + hexlen + PkEnc)
 
 def _sq_prefix(base, region='BD'):
-    reg = str(region).upper() if region else 'BD'
-    if reg in ('ID', 'BD'):
-        return base + '19'
-    if reg == 'IND':
-        return base + '14'
-    return base + '15'
+    return base + '15'  # SG-only policy: Singapore line
 OB55_MAP_RESOURCES = [{1: 3, 2: 394}, {1: 4, 2: 391}, {1: 5, 2: 192}, {1: 29, 2: 204}, {1: 22, 2: 120}, {1: 14, 2: 175}, {1: 21}]
 
 def create_team(key, iv, region='BD', game_version='1.132.21', mode=1, match_mode=1):
@@ -1775,7 +1770,7 @@ def create_team(key, iv, region='BD', game_version='1.132.21', mode=1, match_mod
     # CS_RANKED: 15/6 ranked, CS_NORMAL: 15/1 casual);
     # field9 mirrors match_mode exactly like the ref builders (skilluse
     # br_create_squad_pkt field9=1 with match_mode1; ref BR create field9=2).
-    region = str(region).upper() if region else 'BD'
+    region = 'SG'  # SG-only policy
     cmd = _sq_prefix('05', region)
     fields = {1: 1, 2: {2: bytes.fromhex('01'), 3: int(mode), 4: 3, 5: 'en', 8: {1: 'IDC3', 2: 123, 3: region}, 9: int(match_mode), 10: bytes.fromhex('01090a0b1219202729'), 11: 1, 13: int(match_mode), 14: {1: '08FBA33B4BABE2790205390333330000009700050092005F72697EB2134DCBB2467625142201040e38e848dc0e748c3f6aa04d81000000ff1113090dcacfa16d', 2: 478, 3: '7e585d55', 4: 'y[Z]', 6: 12, 7: '15686677735a7506101c', 8: str(game_version), 9: 3, 10: 1, 11: '03626253513637754174'}, 19: 329, 21: bytes.fromhex('374f521955'), 24: OB55_MAP_RESOURCES, 27: 'a_6534489873065906362'}}
     return create_packet(create_proto(fields).hex(), cmd, key, iv)
@@ -1842,7 +1837,7 @@ def start_match_team(account_id, key, iv, region='BD', mode=1, match_mode=1):
 def ready_for_game(uid, key, iv, region='BD'):
     cmd = _sq_prefix('05', region)
     return create_packet(create_proto({1: 15, 2: {1: int(uid), 2: 1}}).hex(), cmd, key, iv)
-REGION_PROFILES: Dict[str, Dict[str, Any]] = {'IND': {'pkg_name': 'com.garena.game.ffi', 'apk_hash': 'dd9d4c174e0472d34b7fd34bd5924bc9', 'app_dir': '/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==', 'lib_arch': 'arm64', 'lib_field_73': 3, 'lib_field_76': 3, 'cpu_arch_field_81': '64', 'cpu_details': 'ARM64 FP ASIMD AES | 2200 | 8', 'screen_w': 2340, 'screen_h': 1080, 'dpi': '295', 'mem_field_16': 5586, 'gpu_renderer': 'Mali-G57 MC2', 'gpu_version': 'OpenGL ES 3.2 v1.r38p1', 'model': 'samsung SM-A155F', 'os_version': 'Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)', 'carrier': 'airtel', 'net_type': 'CarrierDataNetwork', 'net_apn': 'airtel', 'net_gen': '4G', 'city': 'Coimbatore', 'state': 'TN', 'client_version_code': '2019121269', 'memory_sig_94': 'KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H', 'storage_95': 111207, 'hotfix_106': 'https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87', 'hotfix_hash_107': '1.6168622e0868ddbd', 'mem_60': 108009, 'mem_61': 3859, 'mem_62': 5023, 'mem_64': 3987, 'mem_65': 108009, 'mem_66': 3987, 'mem_67': 108009, 'field_70': 4, 'region_code_26': 'IND', 'field_104': 11921, 'default_client_version': '1.134.14', 'play_pkg': 'com.garena.game.ffi'}, 'DEFAULT': {'pkg_name': 'com.dts.freefireth', 'apk_hash': 'b8e0cd5e295eee42f5860d3c86e483dd', 'app_dir': '/data/app/~~yACsV8QOk9OexgajWQP30A==/com.dts.freefireth-Bi_wPVrrhYM2nYncc29q7Q==', 'lib_arch': 'arm', 'lib_field_73': 2, 'lib_field_76': 1, 'cpu_arch_field_81': '32', 'cpu_details': 'ARMv7 VFPv3 NEON | 2002 | 8', 'screen_w': 1672, 'screen_h': 750, 'dpi': '338', 'mem_field_16': 3702, 'gpu_renderer': 'Mali-G52', 'gpu_version': 'OpenGL ES 3.2 v1.r38p1-01bet0-mbs2v41_0.6d20ec041e51b2f2d25dfc265586ebe8', 'model': 'samsung SM-E135F', 'os_version': 'Android OS 14 / API-34 (UP1A.231005.007/E135FXXSEEZE2)', 'carrier': 'airtel', 'net_type': 'CarrierDataNetwork', 'net_apn': 'airtel', 'net_gen': 'Cellular', 'city': 'Khulna', 'state': 'D', 'client_version_code': '2019121492', 'memory_sig_94': 'KqsHT3Yeqo3RLRl8efNiL3aL/1SHwlSrtK0DwNAqdkNBQz70TeVy+icaIwuR3UK4b65Uf3IG5xBFEv0uu+jQZI+rOYCmNCsXjJT4QcZaYgoaaUGG', 'storage_95': 111107, 'hotfix_106': 'https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|6b2078db9d22dd98f8e9386a39af8462', 'hotfix_hash_107': 'c8e41b7a93f02d56e1a94c7b8203f5d1', 'mem_60': 52037, 'mem_61': 5355, 'mem_62': 3723, 'mem_64': 5483, 'mem_65': 52037, 'mem_66': 5483, 'mem_67': 52037, 'field_70': 2, 'region_code_26': 'ID', 'field_104': 53792, 'default_client_version': '1.135.4', 'play_pkg': 'com.dts.freefireth'}}
+REGION_PROFILES: Dict[str, Dict[str, Any]] = { 'DEFAULT': {'pkg_name': 'com.dts.freefireth', 'apk_hash': 'b8e0cd5e295eee42f5860d3c86e483dd', 'app_dir': '/data/app/~~yACsV8QOk9OexgajWQP30A==/com.dts.freefireth-Bi_wPVrrhYM2nYncc29q7Q==', 'lib_arch': 'arm', 'lib_field_73': 2, 'lib_field_76': 1, 'cpu_arch_field_81': '32', 'cpu_details': 'ARMv7 VFPv3 NEON | 2002 | 8', 'screen_w': 1672, 'screen_h': 750, 'dpi': '338', 'mem_field_16': 3702, 'gpu_renderer': 'Mali-G52', 'gpu_version': 'OpenGL ES 3.2 v1.r38p1-01bet0-mbs2v41_0.6d20ec041e51b2f2d25dfc265586ebe8', 'model': 'samsung SM-E135F', 'os_version': 'Android OS 14 / API-34 (UP1A.231005.007/E135FXXSEEZE2)', 'carrier': 'airtel', 'net_type': 'CarrierDataNetwork', 'net_apn': 'airtel', 'net_gen': 'Cellular', 'city': 'Khulna', 'state': 'D', 'client_version_code': '2019121492', 'memory_sig_94': 'KqsHT3Yeqo3RLRl8efNiL3aL/1SHwlSrtK0DwNAqdkNBQz70TeVy+icaIwuR3UK4b65Uf3IG5xBFEv0uu+jQZI+rOYCmNCsXjJT4QcZaYgoaaUGG', 'storage_95': 111107, 'hotfix_106': 'https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|6b2078db9d22dd98f8e9386a39af8462', 'hotfix_hash_107': 'c8e41b7a93f02d56e1a94c7b8203f5d1', 'mem_60': 52037, 'mem_61': 5355, 'mem_62': 3723, 'mem_64': 5483, 'mem_65': 52037, 'mem_66': 5483, 'mem_67': 52037, 'field_70': 2, 'region_code_26': 'ID', 'field_104': 53792, 'default_client_version': '1.135.4', 'play_pkg': 'com.dts.freefireth'}}
 
 def _get_region_profile(region: str) -> Dict[str, Any]:
     return REGION_PROFILES.get((region or 'ID').upper(), REGION_PROFILES['DEFAULT'])
@@ -1870,15 +1865,10 @@ def jxe_br_create_packet(hex_data, prefix, key, iv):
     return create_packet(hex_data, prefix, key, iv)
 
 def _jxe_br_prefix(region='BD'):
-    reg = str(region).upper() if region else 'BD'
-    if reg == 'IND':
-        return '0514'
-    if reg == 'BD':
-        return '0519'
-    return '0515'
+    return '0515'  # SG-only policy: Singapore line
 
 def jxe_br_join_match(account_id, group_id, key, iv, region='BD', game_version='1.132.21', mode_id=1, match_mode=1, cs_flag=0):
-    reg = str(region or 'BD').upper()
+    reg = 'SG'  # SG-only policy
     fields = {1: 4, 2: {1: int(account_id), 3: int(account_id), 4: bytes.fromhex('0107090a0b120f19202729'), 8: int(match_mode), 9: {1: '08FBA33B0522052002041B0222220007000C00010004000547E265AE1080779546762514110104076fa2e8770e748c3f6a68ed75000000ff08080500cacfa16d', 2: 235, 3: {14: 80, 11: 86}, 4: '{Y\\R', 6: 13, 7: {2: 4}, 8: str(game_version), 9: (2 if not cs_flag else 3), 10: 1, 11: '0362625351'}, 10: str(group_id), 11: {1: 'IDC3', 2: 107, 3: reg}, 13: 'en', 16: '374f5219', 20: {1: 21}, 23: 'a_6534489873065906362', 24: 'https://dl-sg-production.freefiremobile.com/', 27: {1: 2, 2: 4}}}
     return jxe_br_create_packet(jxe_br_create_proto(fields).hex(), _jxe_br_prefix(reg), key, iv)
 
@@ -1915,10 +1905,10 @@ def _pb_encode_ordered(fields: Dict[int, Any]) -> bytes:
     return bytes(buf)
 _FIELD_102_BYTES = bytes.fromhex('4503454457550c0766')
 
-def _build_real_login_fields(access_token, open_id, platform, client_version, dev=None, lang_code='en', region='BD') -> Dict[int, Any]:
+def _build_real_login_fields(access_token, open_id, platform, client_version, dev=None, lang_code='en', region='SG') -> Dict[int, Any]:
     plat_str = str(platform)
     plat_int = int(platform) if str(platform).isdigit() else 4
-    reg = str(region or 'BD').upper()
+    reg = 'SG'  # SG-only policy: field26 always Singapore
     f = dict(_REAL_CLIENT_PROFILE)
     f[107] = _VERCFG_SIGN_CACHE.get(reg, DEFAULT_VERCFG_SIGN)
     if isinstance(dev, dict):
@@ -2623,7 +2613,7 @@ async def build_tcp_startup_packet(account_id, token, server_time, key, iv, regi
     ts_hex = f'{int(server_time):08x}'
     enc = (await aes_encrypt(token.encode(), key, iv)).hex()
     enc_len = f'{len(enc) // 2:08x}'
-    reg = str(region).upper() if region else 'BD'
+    reg = 'SG'  # SG-only policy
     # OB56 gateway envelope (REF tcp-vip xAuThSTarTuP): nonce byte in
     # 101..149 + region line byte; OnLine carries a SECOND timestamp
     # (send-time, ts2) between the pad and the cipher length. The missing
@@ -2639,10 +2629,9 @@ async def build_tcp_startup_packet(account_id, token, server_time, key, iv, regi
 
 async def send_keep_alive(region='BD'):
     try:
-        reg = str(region).upper() if region else 'BD'
-        return bytes.fromhex('0219' if reg in ('ID', 'BD') else '0214' if reg == 'IND' else '0215')
+        return bytes.fromhex('0215')  # SG-only policy: SG keepalive line
     except Exception:
-        return bytes.fromhex('0219')
+        return bytes.fromhex('0215')
 BR_HEX = '080112800a0a010110013a110a044944433110aa011a064555524f50453a100a044944433210311a064555524f504540014a0801090a0b1219202758016291090a8001303838463832424630324139363736373032303130313030303030303030303030303031363030303130303135303030323232463937454545304630303030303034363736323531343030303030303030303030303030303030303030303030303030303030303030303030303066663030303030303030636163666131366410241afb02735d5e571400024a775d45414d1a041b1c001f11010449715f4243481a001e1d071c1703004b1a4066785c524570735c51486775421b5c5a4c07504042685a63610816054e19025e75196001477c015165406370195f5547404e4550640103020f1304064863754268676c755f65576e40467e5f0a417a4701026d675d6e73670b1108495a4c6a0b78470b740065645e525a057258425f584a447d4e6759440c11044e7c596d7f4b625f7d04055a47505c4e1d6b5b4107447d7201057d7f0f14084e430457674f7e517d72015172415d027473577c4d615f79535256780911030f4d5e027a797f614165067806505d53777750475e75064257076500460817014e741e7e5078487e7a7c465e7669767153497064605a7376677773550d160148037e18675966787f4c42607a645f577e7b441b460776026b18685d0b110205490060020f70676175654674706671797f41067346677c4e06585e780f15074c57047b40517075415f6364027259674b5b0166407f7340600407770a22047a5d5c52300b3a0a167305067162727516134208312e3133302e3232480350015ae90403626253513635686e556f4e36416456324b796f566c636f477776484f624e56526c4d727073504b4f43654177616848494176795556497273743752737149734a7a786b3247525268377a2f637664626d504f6a73552f79626d38547a4c69586d2f474351696d494b53486833447955726f39515152756c34545350626d6d624b7949565937545671577059455372323646572f59624578507338514f706d317372785455736c30796a434144444d4f34616a654b615753366361496c554b4963797a494e396d52516f715277687939797257476d337a644345337a6a61436f492f5a585233656f65365a42647a64677654636b6b665733356e4d4c6a6a565072564b6433523172756174394e50514150724a5546627859696c4c5a3859707336654d5447666b6649793574666a526c314d4648706b51774c6373374439656378566c41636f374e664f6d2b30654756466c4434744478706771385533595973587645384842502f70666c767a737138316a32524f4d7857437556445442492f684735625462773166456e4249725162762b636144775147696f74554e316d4c4b77734379456f4766706746614251457645672b736a764c4c78704743334c304a5344532f74526169504354553344374e6249306547516651622f5a466f4c36455630775a324d6f583932414c572f5049752f56634663584e70596b356f7966326151416a536971486a2f363276354843644f525551303578754e6171795251625653704654303137655237675255636b4966366c6f447476342b514e4a4670766d74757077707774396a5a5974437a4b56743657726d6e36785837706658456251555434684f3758a201050803108703a201050804108103a20105080510c001a20105081d10cc01a2010408161078a20105080e10af01a201020815'
 
 async def start_game_battle_royale(region, client_version, writer, key, iv):
@@ -4273,8 +4262,7 @@ def build_match_auth_datagram(token, account_id, region='BD', ts=None):
     payload = token.encode('utf-8') if isinstance(token, str) else bytes(token)
     p = 16 - (len(payload) % 16)
     data = AES.new(AUTH_AES_KEY, AES.MODE_CBC, AUTH_AES_IV).encrypt(payload + bytes([p]) * p)
-    reg = str(region or 'BD').upper()
-    rbyte = 0x14 if reg == 'IND' else (0x19 if reg == 'BD' else 0x15)
+    rbyte = 0x15  # SG-only policy: Singapore region byte
     out = bytearray()
     out.append(AUTH_CMD & 0xFF)
     out.append(rbyte & 0xFF)
@@ -5307,8 +5295,11 @@ def _jwt_lock_region(jwt_token):
         p = jwt_token.split('.')[1]
         p += '=' * (-len(p) % 4)
         d = json.loads(base64.urlsafe_b64decode(p))
-        return str(d.get('lock_region') or d.get('note_region')
-                   or d.get('noti_region') or '').upper()
+        r = str(d.get('lock_region') or d.get('note_region')
+                or d.get('noti_region') or '').upper()
+        # SG-only policy: a server binding only counts when it is SG;
+        # every other region (IND/NA/BD/...) = NO binding.
+        return r if r == 'SG' else ''
     except Exception:
         return ''
 
@@ -5347,7 +5338,7 @@ def _create_clan_payload(clan_id):
 
 async def join_clan(jwt_token, clan_id, region_hint=None, server_url=None):
     try:
-        region = (str(region_hint or '').strip() or _get_region_from_jwt(jwt_token)).upper()
+        region = 'SG'  # SG-only policy: hint/jwt region ignored
         base_url = _normalize_server_url(server_url or _get_region_url(region), region)
         payload = _create_clan_payload(clan_id)
         if not payload:
@@ -5894,6 +5885,7 @@ def apply_squad_mode_resync(ts, current_mode, uid=None):
 
 
 async def functional_battle_royale(addrs, starter_packet, account_region, client_version, key, iv, account_id='', account_data=None, account_level=2, max_reconnects=10, group_id=None, mode=None, player_env=None):
+    account_region = 'SG'  # SG-only policy: gateway wire is always Singapore
     ts = _get_team_state(group_id)
     _mode = str(mode or get_account_launch_profile(account_id).get('mode') or DEFAULT_MODE).upper()
     if _mode not in MATCH_MODES:
@@ -7126,6 +7118,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
         raise
 
 async def informational(addrs, starter_packet, key, iv, region='ID', max_reconnects=3):
+    region = 'SG'  # SG-only policy
     reconnects = 0
     if not addrs or ':' not in str(addrs):
         return
@@ -7279,13 +7272,13 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         if DEBUG_TEAM_PACKETS:
             print_success(f'[CACHE] {uid} loaded')
         acc_id = str(cached['account_id'])
-        bot_state.register_account(uid=acc_id, nickname=cached.get('nickname', f'Player_{acc_id}'), region=cached.get('region', 'BD'), level=cached.get('level', 1), exp=cached.get('exp', 0), likes=cached.get('likes', 0), token=cached.get('token'), auth_uid=str(uid))
+        bot_state.register_account(uid=acc_id, nickname=cached.get('nickname', f'Player_{acc_id}'), region='SG', level=cached.get('level', 1), exp=cached.get('exp', 0), likes=cached.get('likes', 0), token=cached.get('token'), auth_uid=str(uid))
         _register_credentials(cached)
         try:
             _LIVE_SESSIONS[str(uid)] = {
                 'server_url': cached.get('server_url'),
                 'jwt': cached.get('token'),
-                'region': str(cached.get('region') or '').upper(),
+                'region': 'SG',  # SG-only policy
                 'ts': time.time(),
             }
         except Exception:
@@ -7340,7 +7333,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
             return 'BANNED'
         if mresp is None:
             return None
-        eff_region = mresp.region or region_hint or get_proto_field(None, 3, 'ID')
+        eff_region = 'SG'  # SG-only policy: server/hint regions ignored
         # The JWT lock_region is the server's binding (geo-lock: an LK IP
         # registers IND-locked). The launch region is only a preference —
         # forcing it onto the gateway wire makes the server RST every
@@ -7365,7 +7358,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         exp = int(get_proto_field(dd, 7, 0) or 0)
         likes = int(get_proto_field(dd, 8, 0) or 0)
         nick = rp.nickname or get_proto_field(dd, 4, f'Player_{acc_id}')
-        region = _lock or mresp.region or get_proto_field(dd, 3, 'ID')
+        region = 'SG'  # SG-only policy
         eff_srv_url = _normalize_server_url(eff_srv_url, region)
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token, auth_uid=str(uid))
         print_success(f'[OK] {acc_id} | {nick} | Lvl{level} | BATTLE ROYALE')
@@ -7399,7 +7392,7 @@ async def process_account_token(access_token):
     cached = cache_get(cache_key)
     if cached:
         acc_id = str(cached['account_id'])
-        bot_state.register_account(uid=acc_id, nickname=cached.get('nickname', f'Player_{acc_id}'), region=cached.get('region', 'ID'), level=cached.get('level', 1), exp=cached.get('exp', 0), likes=cached.get('likes', 0))
+        bot_state.register_account(uid=acc_id, nickname=cached.get('nickname', f'Player_{acc_id}'), region='SG', level=cached.get('level', 1), exp=cached.get('exp', 0), likes=cached.get('likes', 0))
         _register_credentials(cached)
         return cached
     print_info('[LOGIN] Token...')
@@ -7462,7 +7455,7 @@ async def process_account_token(access_token):
         exp = int(get_proto_field(dd, 7, 0) or 0)
         likes = int(get_proto_field(dd, 8, 0) or 0)
         nick = rp.nickname or get_proto_field(dd, 4, f'Player_{acc_id}')
-        region = _jwt_lock_region(mresp.token) or mresp.region or get_proto_field(dd, 3, 'ID')
+        region = 'SG'  # SG-only policy
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token)
         ad = {'account_id': mresp.account_id or _fb_id, 'nickname': nick, 'region': region, 'level': level, 'exp': exp, 'likes': likes, 'open_id': oid, 'access_token': access_token, 'platform': str(pf), 'token': mresp.token, 'server_time': mresp.server_time, 'aes_ak': mresp.aes_ak, 'iv_i': mresp.iv_i, 'functional_addrs': rp.functional_addrs or get_proto_field(dd, 14), 'informational_addrs': rp.informational_addrs or get_proto_field(dd, 32), 'release_version': rel, 'client_version': cv, 'server_url': mresp.url, 'login_payload_data': lpd, 'auth_type': 'token', 'auth_token': access_token}
         _register_credentials(ad)

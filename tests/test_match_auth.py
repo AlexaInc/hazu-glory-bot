@@ -48,10 +48,10 @@ def main():
     pkt = br.build_match_auth_datagram(jwt, aid, region="SG", ts=ts)
     check("header is plaintext cmd+region", pkt[0] == 0x65, f"byte0={pkt[0]:#x}")
     check("SG region byte == 0x15", pkt[1] == 0x15, f"byte1={pkt[1]:#x}")
-    check("BD region byte == 0x19",
-          br.build_match_auth_datagram(jwt, aid, "BD", ts)[1] == 0x19)
-    check("IND region byte == 0x14",
-          br.build_match_auth_datagram(jwt, aid, "IND", ts)[1] == 0x14)
+    check("SG-only: BD input byte == 0x15",
+          br.build_match_auth_datagram(jwt, aid, "BD", ts)[1] == 0x15)
+    check("SG-only: IND input byte == 0x15",
+          br.build_match_auth_datagram(jwt, aid, "IND", ts)[1] == 0x15)
     check("account_id big-endian u64 at [2:10]",
           struct.unpack(">Q", pkt[2:10])[0] == aid,
           f"got {struct.unpack('>Q', pkt[2:10])[0]}")

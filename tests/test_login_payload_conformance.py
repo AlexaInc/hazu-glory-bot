@@ -73,22 +73,23 @@ G._EXTRA_CONFIG = {
 mp, lp = G.build_login_and_data_payloads(
     'tok', 'oid', '4', '1.134.21', region='NA', client_ip='10.0.0.9')
 mf, lf = _fields(mp), _fields(lp)
-check('na_field20_caller_ip_wins',
-      _fget(mf, '20') == '10.0.0.9', _fget(mf, '20'))
+# SG-only policy (2026-12-19): non-SG caller IP is overridden to the pool.
+check('sg_field20_forced_sg_pool',
+      _fget(mf, '20') in G.REGIONAL_IPS['SG'], _fget(mf, '20'))
 # field106 = shipped static for ALL regions: config cdn_url does NOT
 # reconstruct the official string (BD static seg0 = cdn_url +
 # 'live/ABHotUpdates/') — provenance unknown, no invented composition.
 check('na_field106_static_not_config_composed',
       _fget(mf, '106') == STATIC_106, _fget(mf, '106'))
-check('na_field26_region', _fget(mf, '26') == 'NA', _fget(mf, '26'))
+check('sg_field26_region', _fget(mf, '26') == 'SG', _fget(mf, '26'))
 
 mpb, _ = G.build_login_and_data_payloads(
     'tok', 'oid', '4', '1.134.21', region='BD')
 mbf = _fields(mpb)
 check('bd_field106_byte_identical_to_static',
       _fget(mbf, '106') == STATIC_106, _fget(mbf, '106'))
-check('bd_field20_from_pool',
-      _fget(mbf, '20') in G.REGIONAL_IPS['BD'], _fget(mbf, '20'))
+check('bd_input_field20_sg_pool',
+      _fget(mbf, '20') in G.REGIONAL_IPS['SG'], _fget(mbf, '20'))
 
 # data payload (GetLoginData) mirrors major's field106 (dict(major_login))
 check('data_field106_mirrors_major',
@@ -100,18 +101,17 @@ G._EXTRA_CONFIG = {}
 mpc, lpc = G.build_login_and_data_payloads(
     'tok', 'oid', '4', '1.134.21', region='BD', client_ip='203.0.113.7')
 pcf = _fields(mpc)
-check('cold_explicit_ip_kept',
-      _fget(pcf, '20') == '203.0.113.7', _fget(pcf, '20'))
+check('cold_nonsg_ip_overridden',
+      _fget(pcf, '20') in G.REGIONAL_IPS['SG'], _fget(pcf, '20'))
 check('cold_field106_static_fallback',
       _fget(pcf, '106') == STATIC_106, _fget(pcf, '106'))
 
 mpd, _ = G.build_login_and_data_payloads(
     'tok', 'oid', '4', '1.134.21', region='NA')
 pdf = _fields(mpd)
-# NA has no dedicated IP pool (REGIONAL_IPS: BD/IND/ME/SG/ID/PK) ->
-# builder's documented legacy fallback = BD pool (no invented NA values).
+# SG-only policy: every region input falls back to the SG pool.
 check('cold_na_pool_fallback_ip',
-      _fget(pdf, '20') in G.REGIONAL_IPS['BD'], _fget(pdf, '20'))
+      _fget(pdf, '20') in G.REGIONAL_IPS['SG'], _fget(pdf, '20'))
 
 print()
 if FAILS:

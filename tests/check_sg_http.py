@@ -62,7 +62,7 @@ async def main():
         print("\n[1] GET /api/regions over HTTP")
         r = await s.get(base + "/api/regions"); d = await r.json()
         check("HTTP 200", r.status == 200, r.status)
-        check("10 regions", d["count"] == 10, d["regions"])
+        check("SG-only: 1 region", d["count"] == 1, d["regions"])
         check("SG in list", "SG" in d["regions"])
 
         print("\n[2] login as admin")

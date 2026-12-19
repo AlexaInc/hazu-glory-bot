@@ -60,7 +60,7 @@ CREATE_SKIP_REASON = (
     "flow selects squads from the existing pool")
 
 # mode -> (region, team-file template candidates)
-MODE_REGION = {k: os.environ.get("HAZU_FLOW_REGION", "SG")
+MODE_REGION = {k: "SG"  # SG-only policy: HAZU_FLOW_REGION ignored
                for k in ("CS_RANKED", "BR_RANKED", "CS_NORMAL")}
 
 # Engine-accurate match-end markers. The live squad path is br_engine, which

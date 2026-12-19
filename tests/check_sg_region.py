@@ -39,7 +39,7 @@ import guest_generator
 
 # ---------------------------------------------------------------- 1
 print("\n[1] Region catalogue")
-check("10 regions declared", len(app.SUPPORTED_REGIONS) == 10, app.SUPPORTED_REGIONS)
+check("SG-only: exactly one region declared", len(app.SUPPORTED_REGIONS) == 1, app.SUPPORTED_REGIONS)
 check("SG present", "SG" in app.SUPPORTED_REGIONS)
 check("default region is SG", app.DEFAULT_REGION == "SG")
 
@@ -62,11 +62,12 @@ async def prefixes():
     out["team_SG"] = app._JXE_br_prefix("SG")
     return out
 pfx = asyncio.run(prefixes())
-check("BD uses 19-line", pfx["BD"].endswith("19"), pfx["BD"])
-check("IND uses 14-line", pfx["IND"].endswith("14"), pfx["IND"])
+check("SG-only: BD input -> 15-line", pfx["BD"].endswith("15"), pfx["BD"])
+check("SG-only: IND input -> 15-line", pfx["IND"].endswith("15"), pfx["IND"])
 check("SG uses 15-line (SEA)", pfx["SG"].endswith("15"), pfx["SG"])
-check("TH shares SG's 15-line", pfx["TH"].endswith("15"), pfx["TH"])
-check("SG differs from BD", pfx["SG"] != pfx["BD"])
+check("SG-only: TH input -> 15-line", pfx["TH"].endswith("15"), pfx["TH"])
+check("SG-only: every input shares the SG line",
+      {pfx[r][2:] for r in ("BD", "IND", "SG", "TH")} == {"15"}, pfx)
 check("team-create prefix for SG = 0515", pfx["team_SG"] == "0515", pfx["team_SG"])
 
 # ---------------------------------------------------------------- 4
@@ -75,7 +76,7 @@ f_sg = br_engine._build_real_login_fields("tok", "openid", "4", "1.132.21", dev=
 f_bd = br_engine._build_real_login_fields("tok", "openid", "4", "1.132.21", dev={"model": "SM-A155F"}, lang_code="bn", region="BD")
 check("field 26 == 'SG'", f_sg.get(26) == "SG", repr(f_sg.get(26)))
 check("SG language code == 'en'", br_engine.REGION_LANG.get("SG") == "en", br_engine.REGION_LANG.get("SG"))
-check("SG payload differs from BD payload", f_sg.get(26) != f_bd.get(26), f"{f_sg.get(26)} vs {f_bd.get(26)}")
+check("SG-only: BD input normalizes field26 to SG", f_bd.get(26) == "SG", repr(f_bd.get(26)))
 
 # ---------------------------------------------------------------- 5
 print("\n[5] SG guest-generator geography (what would be sent for SG)")

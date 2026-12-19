@@ -63,11 +63,7 @@ class Config:
     URL_NEWBIE_CHOICE = "https://loginbp.ppmainecoonghj.com/ChooseNewbieChoice"
     URL_GETLOGIN_IND = "https://clientbp.freefireind.in/GetLoginData"
 
-    REGION_LANG = {
-        "BD": "bn", "IND": "hi", "PK": "ur", "SG": "en", "ID": "id",
-        "ME": "ar", "CIS": "ru", "TH": "th", "EU": "en", "US": "en",
-        "SAC": "es", "LK": "en", "VN": "vi", "BR": "pt", "NA": "en"
-    }
+    REGION_LANG = {"SG": "en"}  # SG-only policy
 
     BRAND = "STR"
     PASSWORD_PREFIX = "STR"
@@ -78,19 +74,11 @@ class Config:
 
 # Regional IP pools for authentic MajorLogin registration
 REGIONAL_IPS = {
-    "BD": ["103.145.210.140", "103.191.178.178", "103.191.179.228", "103.205.180.12", "103.108.144.50"],
-    "IND": ["103.212.144.10", "49.36.128.45", "106.51.72.18", "117.211.89.20"],
-    "ME": ["178.130.120.15", "82.167.12.33", "212.100.220.14"],
     # Geo-verified SG exits (ip-api 2026-12-12): M1, Singtel, Alibaba SG,
-    # DigitalOcean SG, Tencent SG. Old list mixed in AU/MY/VPN entries and
-    # every SG create attempt fell back to the connection-IP region (NA).
+    # DigitalOcean SG, Tencent SG. SG-only policy (user order 2026-12-19):
+    # Singapore is the bot's ONLY region — all other pools removed.
     "SG": ["118.189.15.22", "128.106.221.10", "8.219.97.248", "128.199.202.122", "43.156.236.238"],
-    "ID": ["103.10.66.12", "180.252.88.19", "114.124.200.55"],
-    "PK": ["110.37.224.15", "182.185.120.25"],
 }
-
-# India-specific IP pool (proven generator uses these for IND creates)
-INDIA_IPS = ["27.59.76.116", "27.59.76.15", "27.59.76.100", "27.59.76.200"]
 
 REGIONAL_AREAS = {
     "BD": [("Dhaka", "A"), ("Chittagong", "B"), ("Rajshahi", "C"), ("Sylhet", "E"), ("Khulna", "D")],
@@ -609,7 +597,7 @@ _REAL_CLIENT_PROFILE = {
     23: "4",                                         # platform
     24: "Handheld",
     25: "Xiaomi 22071219AI",
-    26: "IND",
+    26: "SG",
     29: None,                                        # access_token — runtime
     30: 1,
     41: "JIO 4G",
@@ -673,7 +661,7 @@ _GET_LOGIN_DATA_PROFILE = {
     23: "4",
     24: "Handheld",
     25: "Xiaomi 22071219AI",
-    26: "IND",
+    26: "SG",
     29: None,                                        # JWT / access_token — runtime
     30: 1,
     41: "JIO 4G",
@@ -719,7 +707,7 @@ _GET_LOGIN_DATA_PROFILE = {
 
 def build_login_and_data_payloads(
     access_token: str, open_id: str, platform: Any, game_version: str,
-    lang_code: str = "en", region: str = "BD", client_ip: Optional[str] = None,
+    lang_code: str = "en", region: str = "SG", client_ip: Optional[str] = None,
     device_id: Optional[str] = None, device_profile: Optional[Dict[str, Any]] = None,
     jwt_token: Optional[str] = None,
 ) -> Tuple[bytes, bytes]:
@@ -728,6 +716,7 @@ def build_login_and_data_payloads(
     plat_int = int(platform) if str(platform).isdigit() else 4
     now_str_val = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
+    region = "SG"  # SG-only policy (user order 2026-12-19)
     reg_upper = region.upper()
     # client_ip (field 20) = REGION-APPROPRIATE pool IP (section 33.2,
     # 2026-12-19): the version-config's client_ip is NOT trustworthy for
@@ -740,12 +729,10 @@ def build_login_and_data_payloads(
     # an LK connection stayed BD). Explicit caller value wins; otherwise
     # geo-verified REGIONAL_IPS (SG list verified 2026-12-12); IND uses
     # the INDIA_IPS pool.
-    if not client_ip or client_ip == "direct":
-        if reg_upper == "IND":
-            client_ip = random.choice(INDIA_IPS)
-        else:
-            client_ip = random.choice(
-                REGIONAL_IPS.get(reg_upper, REGIONAL_IPS["BD"]))
+    if not client_ip or client_ip == "direct" or client_ip not in REGIONAL_IPS["SG"]:
+        # SG-only policy: field20 is always a geo-verified Singapore pool
+        # IP; any other value (echo, datacenter, other region) is ignored.
+        client_ip = random.choice(REGIONAL_IPS["SG"])
 
     major_login = dict(_REAL_CLIENT_PROFILE)
     # section 33 (2026-12-18): field57/74/77/90/91/107 follow the third-party
@@ -1360,7 +1347,7 @@ class AccountGenerator:
     @classmethod
     def create_one(
         cls,
-        region: str = "BD",
+        region: str = "SG",
         prefix: str = "HZU",
         session: Optional[requests.Session] = None,
         custom_password: Optional[str] = None,
@@ -1376,6 +1363,7 @@ class AccountGenerator:
         (mobile/tablet/emulator) — it must match what br_engine later logs in with,
         otherwise the server keeps the registration-time classification (Bug B).
         """
+        region = "SG"  # SG-only policy (user order 2026-12-19)
         api = GarenaClient(session)
         env = str(player_env or DEFAULT_ENV).strip().lower()
         if env not in PLAYER_ENVS:
@@ -1434,10 +1422,8 @@ class AccountGenerator:
                 # device_id/client_ip are needed by the token-grant body
                 # (the official client sends device_id there) and by every
                 # later payload — compute them before step 2.
-                if region.upper() == "IND":
-                    client_ip = random.choice(INDIA_IPS)
-                else:
-                    client_ip = random.choice(REGIONAL_IPS.get(region.upper(), REGIONAL_IPS["BD"]))
+                # SG-only policy: field20 always a Singapore pool IP.
+                client_ip = random.choice(REGIONAL_IPS["SG"])
                 device_id = f"Google|{uuid.uuid4()}"
 
                 # 2. Token Grant
@@ -1625,10 +1611,14 @@ class AccountGenerator:
                         # moves answer 400/401). The server binding is
                         # authoritative — keep the account in ITS locked
                         # region instead of discarding the attempt.
-                        region = _bind
-                        if callback:
-                            callback(f"[WARN] region move refused -> "
-                                     f"accepting server region {region}")
+                        if _bind == "SG":
+                            region = _bind
+                            if callback:
+                                callback(f"[WARN] region move refused -> "
+                                         f"accepting server region {region}")
+                        elif callback:
+                            callback(f"[WARN] server region {_bind} ignored "
+                                     f"(SG-only policy)")
                     if not account_id and _claims.get("account_id"):
                         account_id = _claims["account_id"]
 
@@ -1782,7 +1772,7 @@ class AccountGenerator:
     def generate_batch(
         cls,
         count: int = 4,
-        region: str = "BD",
+        region: str = "SG",
         prefix: str = "HZU",
         active_mode: bool = True,
         player_env: str = DEFAULT_ENV,
@@ -1843,7 +1833,7 @@ if __name__ == "__main__":
     print("=" * 60)
     def _print_cb(msg):
         print(f"[*] {msg}")
-    res = AccountGenerator.generate_batch(count=4, region="BD", prefix="HZU", callback=_print_cb)
+    res = AccountGenerator.generate_batch(count=4, region="SG", prefix="HZU", callback=_print_cb)
     print(f"\nCompleted! Generated {len(res)} accounts.")
     for r in res:
         print(f"UID: {r['uid']} | Password: {r['password']} | Name: {r['name']}")
