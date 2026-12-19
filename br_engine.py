@@ -7353,6 +7353,23 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         if _lock:
             eff_region = _lock
         eff_srv_url = _normalize_server_url(mresp.url, eff_region)
+        # GetLoginData payload must carry the freshly-issued JWT in field
+        # 29 (section 33: rebuilt once the JWT is known — proven in the
+        # 17:56 creation chain). The pre-login build has no JWT, and
+        # clientbp answers 401 "signature is invalid" without it (live
+        # 19:44/19:48, all four accounts, both header shapes).
+        try:
+            from guest_generator import build_login_and_data_payloads as _blp2
+            _dev2 = get_device_for_account(str(uid))
+            _, lpd_gl = _blp2(
+                at, oid, str(pf), cv, lang_hint, region_hint,
+                client_ip=(_dev2 or {}).get('client_ip'),
+                device_id=(_dev2 or {}).get('unique_device_id'),
+                device_profile=_dev2 if isinstance(_dev2, dict) else None,
+                jwt_token=mresp.token,
+            )
+        except Exception:
+            pass  # fall back to the pre-login payload
         gl = await send_getlogin(lpd_gl or lpd, eff_srv_url, mresp.token, rel)
         if gl is None:
             LAST_LOGIN_ERROR = 'GetLoginData failed'
