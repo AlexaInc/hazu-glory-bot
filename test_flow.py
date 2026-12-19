@@ -651,6 +651,15 @@ class FlowRunner:
                                os.path.join(self._teams_dir, f + ".disabled"))
         except Exception:
             pass
+        # Real login required: the login window is the only place clientbp
+        # accepts the Homer equip (401 outside it). Invalidate squad caches
+        # so each worker performs exactly one paced MajorLogin per run.
+        try:
+            import br_engine as _Bfe
+            for _u in self.squad_uids:
+                _Bfe.cache_invalidate(_u)
+        except Exception:
+            pass
         team = build_team_dict(mode, selected, self._clan_for_mode())
         # written DISABLED on purpose: the runner launches from the dict in
         # memory; the file is a record only and must never autoload.
@@ -736,31 +745,47 @@ class FlowRunner:
 
         # ---------- 6. EQUIP HOMER: observe [EQUIP] markers from squad flow
         self._set("equip_homer", "running")
-        cur = team_up_cur  # include formation-time [EQUIP] lines
-        r = await self._stage_wait(
-            "equip_homer",
-            lambda nl, st: any("[EQUIP]" in m and "OK" in m for m in nl),
-            240, cur)
-        if r == "ban":
-            return
-        equip_ok = (r == "ok")
-        equip_lines = [m for m in self._logs_since(cur) if "[EQUIP]" in m]
-        if not await self._gate("equip_homer"):
-            return
-        if equip_ok:
-            ok_lines = [m for m in equip_lines if "OK" in m]
+        # armed during launch's login window? (state beats log-cursor here:
+        # the [EQUIP] OK marker prints in the LAUNCH step's log window)
+        try:
+            import br_engine as _Barmed
+            _pool_acc = {str(r.get("uid")): str(r.get("account_id") or "")
+                         for r in self._load_pool()}
+            _armed = all(_pool_acc.get(u) in _Barmed._HOMER_EQUIPPED
+                         for u in self.squad_uids)
+        except Exception:
+            _armed = False
+        if _armed:
+            if not await self._gate("equip_homer"):
+                return
             self._set("equip_homer", "pass",
-                      f"{len(ok_lines)} OK marker(s): " + " | ".join(
-                          ok_lines[:4]))
-        elif mode.startswith("CS"):
-            self._set("equip_homer", "fail",
-                      "no [EQUIP] OK marker within240s (CS requires Homer)")
-            self._last_error = "homer equip not observed"
-            return
+                      "Homer armed in login window (clientbp 401 outside it)")
         else:
-            self._set("equip_homer", "warn",
-                      "no [EQUIP] marker in window (BR path) — recorded "
-                      "as observed, not claimed")
+            cur = team_up_cur  # include formation-time [EQUIP] lines
+            r = await self._stage_wait(
+                "equip_homer",
+                lambda nl, st: any("[EQUIP]" in m and "OK" in m for m in nl),
+                240, cur)
+            if r == "ban":
+                return
+            equip_ok = (r == "ok")
+            equip_lines = [m for m in self._logs_since(cur) if "[EQUIP]" in m]
+            if not await self._gate("equip_homer"):
+                return
+            if equip_ok:
+                ok_lines = [m for m in equip_lines if "OK" in m]
+                self._set("equip_homer", "pass",
+                          f"{len(ok_lines)} OK marker(s): " + " | ".join(
+                              ok_lines[:4]))
+            elif mode.startswith("CS"):
+                self._set("equip_homer", "fail",
+                          "no [EQUIP] OK marker within240s (CS requires Homer)")
+                self._last_error = "homer equip not observed"
+                return
+            else:
+                self._set("equip_homer", "warn",
+                          "no [EQUIP] marker in window (BR path) — recorded "
+                          "as observed, not claimed")
 
         # ---------- 7. MATCHMAKING: search -> match found
         self._set("matchmaking", "running")

@@ -1390,26 +1390,16 @@ async def equip_homer_with_refresh(account_data, jwt, surl, rel, tag=''):
     st = int(getattr(gc, 'last_status', 0) or 0)
     last = _EQUIP_FAIL_STAMP.get(uid)
     cooled = last is None or (time.monotonic() - last) > 600
-    if st == 401 and pwd and cooled:
-        _EQUIP_FAIL_STAMP[uid] = time.monotonic()
-        print_info(f'[EQUIP] {oid or uid} token rejected (401) — forcing one fresh login, retrying once')
-        try:
-            cache_invalidate(uid)
-            fresh = await process_account_uid_pass(uid, pwd, force_fresh=True)
-            if isinstance(fresh, dict) and fresh.get('token'):
-                ok = gc.equip_homer(fresh['token'],
-                                    str(fresh.get('server_url') or surl),
-                                    str(fresh.get('release_version') or rel))
-                if ok:
-                    _EQUIP_FAIL_STAMP.pop(uid, None)
-                    print_info(f'[EQUIP] {oid or uid} equip OK after fresh login')
-                return ok
-        except Exception as e:
-            print_warning(f'[EQUIP] {oid or uid} refresh-retry error: {e}')
-        return False
+    # force-fresh re-login REMOVED (2026-12-19): back-to-back full
+    # MajorLogins tripped Garena's "protection bypass" quarantine (2/2
+    # observed within minutes). A 401 here just means we are outside the
+    # login window — process_account_uid_pass arms Homer equip there.
     if cooled:
         _EQUIP_FAIL_STAMP[uid] = time.monotonic()
-        print_info(f'[EQUIP] {oid or uid} equip failed (status={st}) — cooling down 600s')
+        if st == 401:
+            print_info(f'[EQUIP] {oid or uid} 401 outside login window — armed at next real login (cooling down 600s)')
+        else:
+            print_info(f'[EQUIP] {oid or uid} equip failed (status={st}) — cooling down 600s')
     return False
 
 
@@ -7276,7 +7266,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         return cached
     print_info(f'[LOGIN] UID {uid}...')
     try:
-        region_hint = str(region_hint or 'BD').upper()
+        region_hint = str(region_hint or 'SG').upper()  # SG-only policy
         lang_hint = REGION_LANG.get(region_hint, 'en')
         vc = await version_config(region_hint)
         if not vc:
@@ -7350,6 +7340,22 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         nick = rp.nickname or get_proto_field(dd, 4, f'Player_{acc_id}')
         region = 'SG'  # SG-only policy
         eff_srv_url = _normalize_server_url(eff_srv_url, region)
+        # Login-window Homer equip (2026-12-19 live A/B): clientbp answers
+        # 401 "signature is invalid" to EVERY jwt-authed POST made after the
+        # login chain returns; inside the chain (creation flow,17:56) the
+        # same calls return 200. Arm the flow's equip gate here, where the
+        # token is accepted — never with a mid-flow re-login (burst bans).
+        try:
+            from guest_generator import GarenaClient as _GCW
+            _gcw = _GCW()
+            _eq = await asyncio.to_thread(_gcw.equip_homer, mresp.token, eff_srv_url, rel)
+            if _eq:
+                _HOMER_EQUIPPED.add(str(acc_id))
+                print_info(f'[EQUIP] {acc_id} Homer equip OK (login window)')
+            else:
+                print_info(f'[EQUIP] {acc_id} login-window equip status={getattr(_gcw, "last_status", 0)} (non-fatal)')
+        except Exception as _ewe:
+            print_warning(f'[EQUIP] login-window equip error: {_ewe}')
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token, auth_uid=str(uid))
         print_success(f'[OK] {acc_id} | {nick} | Lvl{level} | BATTLE ROYALE')
         ad = {'account_id': mresp.account_id or _fb_id, 'nickname': nick, 'region': region, 'level': level, 'exp': exp, 'likes': likes, 'open_id': oid, 'access_token': at, 'platform': str(pf), 'token': mresp.token, 'server_time': mresp.server_time, 'aes_ak': mresp.aes_ak, 'iv_i': mresp.iv_i, 'functional_addrs': rp.functional_addrs or get_proto_field(dd, 14), 'informational_addrs': rp.informational_addrs or get_proto_field(dd, 32), 'release_version': rel, 'client_version': cv, 'server_url': eff_srv_url, 'login_host': str(su), 'login_payload_data': lpd_gl or lpd, 'auth_type': 'guest', 'auth_uid': uid, 'auth_password': password}
