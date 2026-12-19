@@ -7565,10 +7565,20 @@ async def run_account_worker(ad, label, group_id=None, clan_id=None):
                     # Child-task cancellation (we cancelled it above) must not kill
                     # this worker; only re-raise if THIS task is being cancelled.
                     cur = asyncio.current_task()
-                    if cur is not None and cur.cancelling():
+                    if cur is not None and _task_cancelling(cur):
                         raise
                 except Exception:
                     pass
+
+def _task_cancelling(cur):
+    """Task.cancelling() exists on Python 3.11+; some Windows hosts run
+    older interpreters where it raises AttributeError (observed live
+    2026-12-19: '_asyncio.Task' object has no attribute 'cancelling')."""
+    fn = getattr(cur, "cancelling", None)
+    if callable(fn):
+        return bool(fn())
+    return bool(getattr(cur, "_cancel_requested", False))
+
 
 async def account_loop_guest(uid, password, region_override=None, clan_override=None, group_id=None,
                           mode=None, player_env=None):
@@ -7600,7 +7610,10 @@ async def account_loop_guest(uid, password, region_override=None, clan_override=
                     pass
                 await asyncio.sleep(2)
                 continue
-            if region_override:
+            if region_override and not ad.get('region'):
+                # server-reported region wins (an IND-locked account must
+                # not be forced onto the launch region — the gateway
+                # drops those sessions: WinError 10054/64 loop)
                 ad['region'] = region_override
             if ad.get('account_id'):
                 bot_state.register_account(uid=str(ad['account_id']), nickname=ad.get('nickname', f"Player_{ad['account_id']}"), region=ad.get('region', 'BD'), level=ad.get('level', 1), exp=ad.get('exp', 0), likes=ad.get('likes', 0), token=ad.get('token'), auth_uid=str(uid))
@@ -7620,7 +7633,7 @@ async def account_loop_guest(uid, password, region_override=None, clan_override=
             await asyncio.sleep(0.15)
         except asyncio.CancelledError:
             cur = asyncio.current_task()
-            if cur is not None and not cur.cancelling():
+            if cur is not None and not _task_cancelling(cur):
                 # Leaked CancelledError from an awaited child task — NOT an external
                 # cancel of this worker. Re-spawn the session instead of dying.
                 print_warning(f'Worker {uid}: leaked child CancelledError -> respawning session')

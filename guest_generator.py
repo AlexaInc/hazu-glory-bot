@@ -1609,10 +1609,23 @@ class AccountGenerator:
                         time.sleep(0.01)
                     _claims = _decode_jwt_claims(jwt_token)
                     if _wrong_region(_claims):
-                        _seen = str(_claims.get("lock_region") or _claims.get("note_region") or "?").upper()
+                        _bind = str(_claims.get("lock_region")
+                                    or _claims.get("note_region") or "").upper()
+                        if not _bind:
+                            # no binding at all = broken registration
+                            # (gateway 0b-rejects it forever) -> retry
+                            if callback:
+                                callback("[WARN] no region binding -> retrying account")
+                            continue
+                        # ChooseRegion refused the move (geo-lock: guests
+                        # from an LK IP come back IND-locked; cross-region
+                        # moves answer 400/401). The server binding is
+                        # authoritative — keep the account in ITS locked
+                        # region instead of discarding the attempt.
+                        region = _bind
                         if callback:
-                            callback(f"[WARN] still locked into {_seen} -> retrying account")
-                        continue
+                            callback(f"[WARN] region move refused -> "
+                                     f"accepting server region {region}")
                     if not account_id and _claims.get("account_id"):
                         account_id = _claims["account_id"]
 
