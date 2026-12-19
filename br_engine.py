@@ -2495,6 +2495,11 @@ async def send_getlogin(data, base_url, token, release_version):
         # the config-derived caller value.
         hdrs['ReleaseVersion'] = WIRE_RELEASE_VERSION
         hdrs['X-GA-SV'] = str(int(time.time()))
+        # Header parity with guest_generator.get_login_data (the builder
+        # that completed GetLoginData in the17:56 creation chain): that
+        # request carried X-EP-Counter: 1; without it clientbp answers
+        # 401 "signature is invalid" (live 19:44, all four accounts).
+        hdrs['X-EP-Counter'] = '1'
         hdrs['Authorization'] = f'Bearer {token}'
         try:
             from urllib.parse import urlparse as _urlp
