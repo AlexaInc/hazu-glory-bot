@@ -488,7 +488,8 @@ class TestRegisterSchema(unittest.TestCase):
                 device_id="Google|schema-test")
             fields = _decrypt_fields(ml)
             self.assertEqual(str(_fget(fields, 7)), "1.135.4")   # game_version
-            self.assertEqual(str(_fget(fields, 20)), "198.51.100.7")
+            # section 33.2: pool IP, config client_ip is ignored
+            self.assertIn(str(_fget(fields, 20)), G.REGIONAL_IPS["BD"])
             self.assertEqual(str(_fget(fields, 26)), "BD")
             self.assertEqual(_fget(fields, 12), 1672)            # §33 FIELD_22 pair screen
             self.assertEqual(_fget(fields, 13), 750)

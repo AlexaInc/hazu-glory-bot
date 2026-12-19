@@ -89,6 +89,9 @@ REGIONAL_IPS = {
     "PK": ["110.37.224.15", "182.185.120.25"],
 }
 
+# India-specific IP pool (proven generator uses these for IND creates)
+INDIA_IPS = ["27.59.76.116", "27.59.76.15", "27.59.76.100", "27.59.76.200"]
+
 REGIONAL_AREAS = {
     "BD": [("Dhaka", "A"), ("Chittagong", "B"), ("Rajshahi", "C"), ("Sylhet", "E"), ("Khulna", "D")],
     "IND": [("Mumbai", "A"), ("Delhi", "B"), ("Bangalore", "C"), ("Kolkata", "D")],
@@ -726,26 +729,23 @@ def build_login_and_data_payloads(
     now_str_val = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
     reg_upper = region.upper()
-    # Official-conformant source first: the client_ip the version-config
-    # edge observed for this connection (what the real client reports —
-    # ver.php returns it per request). This WINS over any caller-supplied
-    # value: callers historically passed fabricated regional/device pool
-    # IPs (RCA §23 deviation — claimed IP ≠ TCP source). Pool remains
-    # only as legacy fallback when config is cold.
-    cfg_ip = str((_EXTRA_CONFIG.get(reg_upper) or {}).get("client_ip") or "")
-    if not cfg_ip:
-        # cold config: one bounded benign GET (same endpoint the login
-        # flow already uses) so the official source is attempted first
-        try:
-            fetch_version_config(reg_upper)
-        except Exception:
-            pass
-        cfg_ip = str((_EXTRA_CONFIG.get(reg_upper) or {}).get("client_ip") or "")
-    if cfg_ip:
-        client_ip = cfg_ip
-    elif not client_ip or client_ip == "direct":
-        ip_pool = REGIONAL_IPS.get(reg_upper, REGIONAL_IPS["BD"])
-        client_ip = random.choice(ip_pool)
+    # client_ip (field 20) = REGION-APPROPRIATE pool IP (section 33.2,
+    # 2026-12-19): the version-config's client_ip is NOT trustworthy for
+    # region assignment — it is a fixed US datacenter address (probed
+    # 136.67.3.206, Google Oregon) or an echo of the connection; either
+    # way the server then geo-locks by it/connection and LK connections
+    # came back IND-locked (live home runs). The proven generator and
+    # the PANKAJ tool both send regional pool IPs, and the server honors
+    # a plausible ISP-range f20 over the TCP source (his BD creates from
+    # an LK connection stayed BD). Explicit caller value wins; otherwise
+    # geo-verified REGIONAL_IPS (SG list verified 2026-12-12); IND uses
+    # the INDIA_IPS pool.
+    if not client_ip or client_ip == "direct":
+        if reg_upper == "IND":
+            client_ip = random.choice(INDIA_IPS)
+        else:
+            client_ip = random.choice(
+                REGIONAL_IPS.get(reg_upper, REGIONAL_IPS["BD"]))
 
     major_login = dict(_REAL_CLIENT_PROFILE)
     # section 33 (2026-12-18): field57/74/77/90/91/107 follow the third-party
@@ -1434,7 +1434,10 @@ class AccountGenerator:
                 # device_id/client_ip are needed by the token-grant body
                 # (the official client sends device_id there) and by every
                 # later payload — compute them before step 2.
-                client_ip = random.choice(REGIONAL_IPS.get(region.upper(), REGIONAL_IPS["BD"]))
+                if region.upper() == "IND":
+                    client_ip = random.choice(INDIA_IPS)
+                else:
+                    client_ip = random.choice(REGIONAL_IPS.get(region.upper(), REGIONAL_IPS["BD"]))
                 device_id = f"Google|{uuid.uuid4()}"
 
                 # 2. Token Grant

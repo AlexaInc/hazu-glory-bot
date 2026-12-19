@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """RCA §23 (ban root-cause) login-payload conformance — offline checks.
 
-field20  = official observed client_ip from the version-config edge
-           (ver.php returns client_ip per request — real TCP source);
-           config WINS over caller-supplied fabricated pool/device IPs.
+field20  = region-appropriate client_ip (section 33.2): an explicit
+           caller value wins, else the geo-verified REGIONAL_IPS pool
+           (IND -> INDIA_IPS). The version-config client_ip is only an
+           echo of the TCP source and must NOT drive region assignment
+           (LK connections were geo-locked IND through it, live
+           2026-12-19); the server honors a plausible ISP-range f20
+           over the connection (proven BD creates from an LK host).
 field106 = cdn_url|abhotupdate_cdn_url|hash-segment straight from the
            same config (BD byte-identical to the shipped static —
            hash-segment provenance unknown, preserved).
@@ -69,8 +73,8 @@ G._EXTRA_CONFIG = {
 mp, lp = G.build_login_and_data_payloads(
     'tok', 'oid', '4', '1.134.21', region='NA', client_ip='10.0.0.9')
 mf, lf = _fields(mp), _fields(lp)
-check('na_field20_config_wins_over_fabricated',
-      _fget(mf, '20') == '136.67.245.218', _fget(mf, '20'))
+check('na_field20_caller_ip_wins',
+      _fget(mf, '20') == '10.0.0.9', _fget(mf, '20'))
 # field106 = shipped static for ALL regions: config cdn_url does NOT
 # reconstruct the official string (BD static seg0 = cdn_url +
 # 'live/ABHotUpdates/') — provenance unknown, no invented composition.
@@ -83,8 +87,8 @@ mpb, _ = G.build_login_and_data_payloads(
 mbf = _fields(mpb)
 check('bd_field106_byte_identical_to_static',
       _fget(mbf, '106') == STATIC_106, _fget(mbf, '106'))
-check('bd_field20_from_config',
-      _fget(mbf, '20') == '45.118.115.44', _fget(mbf, '20'))
+check('bd_field20_from_pool',
+      _fget(mbf, '20') in G.REGIONAL_IPS['BD'], _fget(mbf, '20'))
 
 # data payload (GetLoginData) mirrors major's field106 (dict(major_login))
 check('data_field106_mirrors_major',
