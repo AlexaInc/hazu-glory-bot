@@ -5345,8 +5345,8 @@ async def join_clan(jwt_token, clan_id, region_hint=None, server_url=None):
         payload = _create_clan_payload(clan_id)
         if not payload:
             return (False, 'payload build failed')
-        # clientbp routes by ReleaseVersion: OB56 = 401 'signature is
-        # invalid' (the [CLAN]401 storm); OB55 = the live route.
+        # clientbp routes by ReleaseVersion; wire = OB56 (section 33).
+        # The old OB56-401/OB55-live split was a stale-key artifact.
         hdrs = {'Expect': '100-continue', 'Authorization': f'Bearer {jwt_token}', 'X-Unity-Version': '2022.3.47f1', 'X-GA': 'v1 1', 'ReleaseVersion': WIRE_RELEASE_VERSION, 'Content-Type': 'application/octet-stream', 'User-Agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Host': base_url.replace('https://', '').split('/')[0], 'Connection': 'Keep-Alive', 'Accept-Encoding': 'gzip'}
         r = await client.post(base_url.rstrip('/') + '/RequestJoinClan', headers=hdrs, content=payload, timeout=15.0)
         print_info(f'[CLAN] Join status: {r.status_code} | Region: {region} | Host: {base_url}')
@@ -7358,7 +7358,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         exp = int(get_proto_field(dd, 7, 0) or 0)
         likes = int(get_proto_field(dd, 8, 0) or 0)
         nick = rp.nickname or get_proto_field(dd, 4, f'Player_{acc_id}')
-        region = mresp.region or get_proto_field(dd, 3, 'ID')
+        region = _lock or mresp.region or get_proto_field(dd, 3, 'ID')
         eff_srv_url = _normalize_server_url(eff_srv_url, region)
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token, auth_uid=str(uid))
         print_success(f'[OK] {acc_id} | {nick} | Lvl{level} | BATTLE ROYALE')
@@ -7455,7 +7455,7 @@ async def process_account_token(access_token):
         exp = int(get_proto_field(dd, 7, 0) or 0)
         likes = int(get_proto_field(dd, 8, 0) or 0)
         nick = rp.nickname or get_proto_field(dd, 4, f'Player_{acc_id}')
-        region = mresp.region or get_proto_field(dd, 3, 'ID')
+        region = _jwt_lock_region(mresp.token) or mresp.region or get_proto_field(dd, 3, 'ID')
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token)
         ad = {'account_id': mresp.account_id or _fb_id, 'nickname': nick, 'region': region, 'level': level, 'exp': exp, 'likes': likes, 'open_id': oid, 'access_token': access_token, 'platform': str(pf), 'token': mresp.token, 'server_time': mresp.server_time, 'aes_ak': mresp.aes_ak, 'iv_i': mresp.iv_i, 'functional_addrs': rp.functional_addrs or get_proto_field(dd, 14), 'informational_addrs': rp.informational_addrs or get_proto_field(dd, 32), 'release_version': rel, 'client_version': cv, 'server_url': mresp.url, 'login_payload_data': lpd, 'auth_type': 'token', 'auth_token': access_token}
         _register_credentials(ad)
