@@ -258,7 +258,7 @@ REGION_CLIENT_URLS = {
     "SAC": "https://client.us.freefiremobile.com",
     # SG is served by the SEA client; login host is resolved from GetLoginData,
     # this entry is only the fallback default.
-    "SG": "https://clientbp.ggpolarbear.com",
+    "SG": "https://clientbp.ppmainecoonghj.com",  # live Global clientbp
 }
 
 # Regional startup-packet prefixes (BD/ID share one line, IND its own).

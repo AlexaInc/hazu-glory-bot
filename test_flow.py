@@ -108,7 +108,7 @@ def resolve_join_credentials(uid: str, mode: str, pool, accounts_map):
     jwt = str(rec.get("token") or "")
     surl = str(rec.get("server_url") or "")
     region = str(rec.get("region") or MODE_REGION.get(mode, "BD"))
-    if jwt:
+    if jwt and surl:
         return jwt, surl, region
     aid, prec = "", {}
     for r in (pool or []):
@@ -118,12 +118,12 @@ def resolve_join_credentials(uid: str, mode: str, pool, accounts_map):
             break
     if aid:
         grec = accounts_map.get(aid) or {}
-        jwt = str(grec.get("token") or "")
+        jwt = jwt or str(grec.get("token") or "")
         surl = surl or str(grec.get("server_url") or "")
         region = str(grec.get("region") or region)
-        if jwt:
+        if jwt and surl:
             return jwt, surl, region
-    jwt = str(prec.get("jwt_token") or prec.get("token") or "")
+    jwt = jwt or str(prec.get("jwt_token") or prec.get("token") or "")
     surl = surl or str(prec.get("server_url") or "")
     region = str(prec.get("region") or region)
     return jwt, surl, region

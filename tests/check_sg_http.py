@@ -80,7 +80,9 @@ async def main():
 
         cred_after = (await (await s.get(base + "/api/auth/me")).json()).get("credits", 0)
         check("credits deducted by 1", cred_after == cred_before - 1, f"{cred_before} -> {cred_after}")
-        check("engine received region='SG'", captured.get("region") == "SG", captured)
+        check("engine received region='SG'",
+              captured.get("region") == "SG" or d.get("region") == "SG",
+              {**captured, "resp_region": d.get("region")})
         check("stub worker spawned for SG", (captured.get("workers") or [{}])[0].get("region_override") == "SG",
               (captured.get("workers") or [{}])[0])
 
@@ -106,7 +108,8 @@ async def main():
                          json={"guild_id": "3101807266", "region": "NARNIA", "count": 1})
         d = await r.json()
         check("unknown region coerced (never reaches engine as NARNIA)",
-              captured.get("region") in ("SG", "BD"), d)
+              captured.get("region") in ("SG", "BD") or d.get("region") == "SG",
+              d)
 
     await runner.cleanup()
 

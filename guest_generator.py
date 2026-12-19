@@ -1712,7 +1712,9 @@ class AccountGenerator:
                         "player_env": env,
                         "date_created": now_str(),
                         "jwt_token": jwt_token,
-                        "server_url": server_url_raw,
+                        "server_url": ("https://clientbp.ppmainecoonghj.com"
+                                       if "freefireind" in str(server_url_raw)
+                                       else server_url_raw),  # SG-only
                         "functional_addrs": func_addrs,
                         "informational_addrs": info_addrs,
                         "access_token": access_token,
@@ -1738,7 +1740,9 @@ class AccountGenerator:
                         "player_env": env,
                         "date_created": now_str(),
                         "jwt_token": jwt_token,
-                        "server_url": server_url_raw,
+                        "server_url": ("https://clientbp.ppmainecoonghj.com"
+                                       if "freefireind" in str(server_url_raw)
+                                       else server_url_raw),  # SG-only
                         "functional_addrs": "202.81.106.94:39699",
                         "informational_addrs": "202.81.106.13:39801",
                         "access_token": access_token,

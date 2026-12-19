@@ -125,7 +125,7 @@ app.cache_set = lambda *a, **k: None
 app.cache_get = lambda *a, **k: None
 
 CLAN = "3101807266"
-accs = asyncio.run(app.create_four_accounts("SG", CLAN, 4, "STR"))
+accs = asyncio.run(app.create_four_accounts("SG", CLAN, 4, "STR", allow_pool=False))
 
 check("generator called with region='SG'", captured["gen_kwargs"]["region"] == "SG", captured["gen_kwargs"])
 check("4 accounts returned", len(accs) == 4, len(accs))
