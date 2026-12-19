@@ -7399,9 +7399,18 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
                           ' (falling back to pre-login payload)')
         gl = await send_getlogin(lpd_gl or lpd, eff_srv_url, mresp.token, rel)
         if gl is None:
-            LAST_LOGIN_ERROR = 'GetLoginData failed'
-            return None
-        rp, dd = gl
+            # NON-FATAL (2026-12-1920:12): GetLoginData answers 401
+            # "signature is invalid" through payload/header/SV/transport
+            # parity (16x since 19:44). It only feeds nickname and
+            # level/exp/likes on this path - connect functional/informational
+            # addrs come from the credentials dict with hardcoded fallbacks
+            # (202.81.106.94/13). Blocking here would forfeit the fresh
+            # jwt + login-window equip + BR for a cosmetic profile fetch.
+            print_warning(f'[GETLOGIN] non-fatal for uid {uid}: '
+                          f'{LAST_LOGIN_ERROR or "no data"} - defaults in use')
+            rp, dd = None, None
+        else:
+            rp, dd = gl
         # MajorLogin field 1 occasionally comes back empty; the JWT claims
         # carry the authoritative account id (a guest-uid session gets the
         # gateway 0b reject frame).
@@ -7413,7 +7422,9 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         level = int(get_proto_field(dd, 6, 1) or 1)
         exp = int(get_proto_field(dd, 7, 0) or 0)
         likes = int(get_proto_field(dd, 8, 0) or 0)
-        nick = rp.nickname or get_proto_field(dd, 4, f'Player_{acc_id}')
+        nick = ((rp.nickname if rp else None)
+                or get_proto_field(dd, 4, None)
+                or f'Player_{acc_id}')
         region = 'SG'  # SG-only policy
         eff_srv_url = _normalize_server_url(eff_srv_url, region)
         # Login-window Homer equip (2026-12-19 live A/B, three refutations):
@@ -7460,7 +7471,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
             print_warning(f'[EQUIP] login-window equip error: {_ewe}')
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token, auth_uid=str(uid))
         print_success(f'[OK] {acc_id} | {nick} | Lvl{level} | BATTLE ROYALE')
-        ad = {'account_id': mresp.account_id or _fb_id, 'nickname': nick, 'region': region, 'level': level, 'exp': exp, 'likes': likes, 'open_id': oid, 'access_token': at, 'platform': str(pf), 'token': mresp.token, 'server_time': mresp.server_time, 'aes_ak': mresp.aes_ak, 'iv_i': mresp.iv_i, 'functional_addrs': rp.functional_addrs or get_proto_field(dd, 14), 'informational_addrs': rp.informational_addrs or get_proto_field(dd, 32), 'release_version': rel, 'client_version': cv, 'server_url': eff_srv_url, 'login_host': str(su), 'login_payload_data': lpd_gl or lpd, 'auth_type': 'guest', 'auth_uid': uid, 'auth_password': password}
+        ad = {'account_id': mresp.account_id or _fb_id, 'nickname': nick, 'region': region, 'level': level, 'exp': exp, 'likes': likes, 'open_id': oid, 'access_token': at, 'platform': str(pf), 'token': mresp.token, 'server_time': mresp.server_time, 'aes_ak': mresp.aes_ak, 'iv_i': mresp.iv_i, 'functional_addrs': ((rp.functional_addrs if rp else None) or get_proto_field(dd, 14) or '202.81.106.94:39699'), 'informational_addrs': ((rp.informational_addrs if rp else None) or get_proto_field(dd, 32) or '202.81.106.13:39801'), 'release_version': rel, 'client_version': cv, 'server_url': eff_srv_url, 'login_host': str(su), 'login_payload_data': lpd_gl or lpd, 'auth_type': 'guest', 'auth_uid': uid, 'auth_password': password}
         _register_credentials(ad)
         cache_set(uid, ad)
         # register the live session for the data-upload worker + fire an
