@@ -73,17 +73,33 @@ class Config:
 
 # Regional IP pools for authentic MajorLogin registration
 REGIONAL_IPS = {
-    # Geo-verified SG exits (ip-api 2026-12-12): M1, Singtel, Alibaba SG,
-    # DigitalOcean SG, Tencent SG. SG-only policy (user order 2026-12-19):
-    # Singapore is the bot's ONLY region — all other pools removed.
-    "SG": ["118.189.15.22", "128.106.221.10", "8.219.97.248", "128.199.202.122", "43.156.236.238"],
+    # Carrier-only SG pool (ip-api re-verified 2026-12-21): every entry is a
+    # Singapore MOBILE-CARRIER/BROADBAND range — M1 (AS17547/AS4773) and
+    # SingNet/Singtel (AS3758). The old pool leaked3 DATAcenter ASNs (Alibaba
+    # AS45102, DigitalOcean AS14061, Tencent AS132203) — a hosting-ASN f20 is
+    # a bot-registration tell. Cross-checked against the reference engine's
+    # region_data.REGION_IP_PREFIXES['SG'] =103.252/16,118.189/16,165.225/16,
+    #116.12/16,203.126/16 (all carrier prefixes); this pool draws from the
+    # same prefixes. SG-only policy (user order 2026-12-19): Singapore is the
+    # bot's ONLY region — all other pools removed.
+    "SG": ["118.189.15.22", "118.189.67.193", "118.189.119.2", "118.189.36.166",
+           "118.189.160.206", "118.189.151.38", "118.189.208.247",
+           "203.126.111.159", "203.126.222.6", "203.126.75.137",
+           "203.126.18.81", "203.126.158.224",
+           "116.12.140.49", "116.12.224.217"],
 }
 
 REGIONAL_AREAS = {
     "BD": [("Dhaka", "A"), ("Chittagong", "B"), ("Rajshahi", "C"), ("Sylhet", "E"), ("Khulna", "D")],
     "IND": [("Mumbai", "A"), ("Delhi", "B"), ("Bangalore", "C"), ("Kolkata", "D")],
     "ME": [("Riyadh", "A"), ("Dubai", "B"), ("Jeddah", "C"), ("Cairo", "D")],
-    "SG": [("Singapore", "A"), ("Jurong East", "B"), ("Tampines", "C")],
+    # Aligned to the reference engine's region_data SG area table (checked
+    # 2026-12-21): correct area codes are Tampines=E, Jurong West=W — the old
+    # Jurong East/B + Tampines/C rows were invented and never server-proven.
+    "SG": [("Singapore", "A"), ("Tampines", "E"), ("Jurong West", "W"),
+           ("Woodlands", "N"), ("Bedok", "E"), ("Punggol", "NE"),
+           ("Yishun", "N"), ("Clementi", "W"), ("Ang Mo Kio", "N"),
+           ("Hougang", "NE")],
     "ID": [("Jakarta", "A"), ("Surabaya", "B"), ("Bandung", "C")],
     "PK": [("Karachi", "A"), ("Lahore", "B"), ("Islamabad", "C")],
 }
