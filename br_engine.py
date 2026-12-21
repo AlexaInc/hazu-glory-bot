@@ -6934,15 +6934,31 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         # gate above stops re-queue while a match runs, so
                         # this becomes a self-sustaining play loop.
                         if int(ts.get('_fail_sweeps') or 0) >= 4:
-                            try:
-                                _sm_m = start_match_team(int(my_id), current_key, current_iv, region=account_region, mode=_mode_id, match_mode=_match_mode)
-                                if _writer_ref['w'] and not _writer_ref['w'].is_closing():
-                                    _writer_ref['w'].write(_sm_m)
-                                    await _writer_ref['w'].drain()
-                                    print_info(f'[SQUAD] {uid_str} solo-queue fallback (op9, formation dead)')
-                            except Exception as _smx:
-                                print_warning(f'[SQUAD] {uid_str} solo-queue err: {_smx}')
-                            await asyncio.sleep(5.0)
+                            # THROTTLE (20:26): the old code re-sent op9
+                            # every 5s PER MEMBER — the18:01-20:18 flood
+                            # (741 fallback lines) preceded the20:20 squad
+                            # ban wave and is the prime behavior suspect.
+                            # ts is shared squad-wide: one op9 per 45s for
+                            # the whole squad; members stagger naturally.
+                            _now_fb = time.time()
+                            if _now_fb - float(ts.get('_last_fb_op9') or 0.0) >= 45.0:
+                                ts['_last_fb_op9'] = _now_fb
+                                try:
+                                    _sm_m = start_match_team(int(my_id), current_key, current_iv, region=account_region, mode=_mode_id, match_mode=_match_mode)
+                                    if _writer_ref['w'] and not _writer_ref['w'].is_closing():
+                                        _writer_ref['w'].write(_sm_m)
+                                        await _writer_ref['w'].drain()
+                                        print_info(f'[SQUAD] {uid_str} solo-queue fallback (op9, formation dead)')
+                                except Exception as _smx:
+                                    print_warning(f'[SQUAD] {uid_str} solo-queue err: {_smx}')
+                                # bounded wait for a match instead of blind
+                                # re-sleep; formation-dead → wait expires and
+                                # the next allowed op9 is 45s away anyway.
+                                _wdl = _now_fb + 45.0
+                                while time.time() < _wdl and int(ts.get('match_count') or 0) < 1:
+                                    await asyncio.sleep(5.0)
+                            else:
+                                await asyncio.sleep(5.0)
                             continue
                         await asyncio.sleep(0.25)
                         continue
