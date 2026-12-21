@@ -348,8 +348,8 @@ class BotState:
         try:
             t = datetime.now().strftime("%H:%M:%S")
             self.logs.append({"t": time.time(), "time": t, "message": str(msg), "level": level})
-            if len(self.logs) > 600:
-                self.logs = self.logs[-600:]
+            if len(self.logs) > 4000:
+                self.logs = self.logs[-4000:]
             lvl = (level or "info").lower()
             color = Colors.CYAN if lvl == "info" else (Colors.GREEN if lvl in ("success", "ok") else (Colors.RED if lvl == "error" else Colors.YELLOW))
             print_colored(f"[{t}] [HAZU-{lvl.upper()}] {msg}", color)
@@ -492,6 +492,7 @@ class BotState:
 bot_state = BotState()
 
 import br_engine
+import match_pb
 import test_flow
 import ff_intel
 br_engine.set_bot_state(bot_state)
@@ -1876,7 +1877,7 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
                                 "likes": int(acc.get("likes", 0) or 0),
                                 "token": acc["jwt_token"],
                                 "server_url": acc.get("server_url") or "https://clientbp.ppmainecoonghj.com",
-                                "functional_addrs": acc.get("functional_addrs") or "202.81.106.94:39699",
+                                "functional_addrs": acc.get("functional_addrs") or "202.181.78.200:39698",
                                 "informational_addrs": acc.get("informational_addrs") or "202.81.106.13:39801",
                                 "access_token": acc.get("access_token", ""),
                                 "aes_ak": ak,
@@ -1947,14 +1948,19 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
             # pre-login NLE upload fails. Break-glass: HAZU_FORCE_LOGIN=1.
             if os.environ.get("HAZU_FORCE_LOGIN") != "1":
                 nle_ok = False
-                try:
-                    nle_ok = bool(await asyncio.wait_for(
-                        br_engine.network_log_event(
-                            str(uid), login_url, access_token,
-                            region=region, force=True),
-                        timeout=10.0))
-                except Exception:
-                    nle_ok = False
+                for _nle_try in range(3):
+                    try:
+                        nle_ok = bool(await asyncio.wait_for(
+                            br_engine.network_log_event(
+                                str(uid), login_url, access_token,
+                                region=region, force=True),
+                            timeout=10.0))
+                    except Exception:
+                        nle_ok = False
+                    if nle_ok:
+                        break
+                    if _nle_try < 2:
+                        await asyncio.sleep(3)
                 if not nle_ok:
                     print_warning(
                         "[LOGIN-GUARD] pre-login telemetry (NLE) failed - "
@@ -2000,7 +2006,7 @@ async def process_account_uid_pass(uid: str, password: str, region_override: Opt
             level = int(_gf(6, 1) or 1)
             exp = int(_gf(7, 0) or 0)
             likes = int(_gf(8, 0) or 0)
-            func_addrs = _gf(14) or "202.81.106.94:39699"
+            func_addrs = _gf(14) or "202.181.78.200:39698"
             info_addrs = _gf(32) or "202.81.106.13:39801"
 
             account_data = {
@@ -2079,6 +2085,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
     iv = account_data.get("iv_i", AES_IV)
 
     play_matches = []
+    pb_tasks = []  # pb8006/dispatch signaling sessions (match_pb)
 
     # Team coordinator for Squad Leader
     async def _team_coordinator(writer: asyncio.StreamWriter):
@@ -2153,7 +2160,7 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
     coord_task = None
     writer = None
     try:
-        addrs = str(account_data.get("functional_addrs") or "202.81.106.94:39699").strip()
+        addrs = str(account_data.get("functional_addrs") or "202.181.78.200:39698").strip()
         if ":" in addrs:
             server_host, sport_s = addrs.split(":", 1)
             server_port = int(sport_s)
@@ -2316,8 +2323,42 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
                             iv=iv,
                             match_index=match_index,
                             on_match_complete=lambda: refresh_account_profile(account_data),
+                            team_state=team_state,
                         ))
                         play_matches.append(new_match)
+
+                        # pb8006/dispatch signaling session (wire spec from
+                        # the official capture ffdump_pulled.log). Registers
+                        # room presence + delivers the f1{36} roster — the
+                        # channel our bot never opened (empty-lobby RCA).
+                        # Strictly non-fatal: any failure only logs.
+                        try:
+                            for _t in pb_tasks:
+                                try:
+                                    _t.cancel()
+                                except Exception:
+                                    pass
+                            pb_tasks.clear()
+                            _room = match_pb.normalize_room(str(match_code))
+                            _pb_stop = asyncio.Event()
+                            _pb_task = asyncio.create_task(
+                                match_pb.pb_match_session(
+                                    room_full=_room,
+                                    uid=str(account_id),
+                                    dev_uuid=match_pb.uuid_for(str(account_id)),
+                                    log=bot_state.log,
+                                    on_roster=lambda _uids: (
+                                        team_state.__setitem__("pb_roster", list(_uids)),
+                                        bot_state.log(f"[PB8006] roster stored {_uids}",
+                                                      "success")),
+                                    stop=_pb_stop,
+                                    label=uid_str,
+                                ))
+                            pb_tasks.append(_pb_task)
+                            bot_state.log(f"[PB8006] session started room=…{_room[-24:]}",
+                                          "info")
+                        except Exception as _pbe:
+                            bot_state.log(f"[PB8006] start error: {_pbe}", "error")
                 except Exception as me:
                     bot_state.log(f"Match parsing error: {me}", "error")
 
@@ -2325,6 +2366,11 @@ async def run_account_worker(account_data: dict, auth_uid: str, region_override:
             coord_task.cancel()
         if ka_task and not ka_task.done():
             ka_task.cancel()
+        for _t in pb_tasks:
+            try:
+                _t.cancel()
+            except Exception:
+                pass
         if writer and not writer.is_closing():
             writer.close()
             try:
@@ -2533,7 +2579,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
                 "likes": 0,
                 "token": tok_val,
                 "server_url": _normalize_server_url(a.get("server_url"), region),
-                "functional_addrs": a.get("functional_addrs") or ("" if str(region).upper() == "IND" else "202.81.106.94:39699"),
+                "functional_addrs": a.get("functional_addrs") or ("" if str(region).upper() == "IND" else "202.181.78.200:39698"),
                 "informational_addrs": a.get("informational_addrs") or ("" if str(region).upper() == "IND" else "202.81.106.13:39801"),
                 "access_token": a.get("access_token"),
                 "auth_type": "guest",
@@ -4834,7 +4880,7 @@ async def main():
                         "likes": 0,
                         "token": tok_val,
                         "server_url": _normalize_server_url(a.get("server_url"), reg),
-                        "functional_addrs": a.get("functional_addrs") or ("" if str(reg).upper() == "IND" else "202.81.106.94:39699"),
+                        "functional_addrs": a.get("functional_addrs") or ("" if str(reg).upper() == "IND" else "202.181.78.200:39698"),
                         "informational_addrs": a.get("informational_addrs") or ("" if str(reg).upper() == "IND" else "202.81.106.13:39801"),
                         "access_token": a.get("access_token"),
                         "auth_type": "guest",

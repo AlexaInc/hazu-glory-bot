@@ -426,6 +426,18 @@ class FlowRunner:
                 except Exception as e:
                     results[uid] = f"ERROR:{type(e).__name__}"
                 await asyncio.sleep(CHECK_DELAY_S)
+        # Login-layer verdicts (majorlogin "protection bypass" quarantine):
+        # the GAME-ID registry never lists these, but accounts.json keeps the
+        # server timestamp (banned_at_server — _clear_stale_flags never wipes
+        # it). Honor it here so selection/gates skip the account instead of
+        # re-selecting it and hanging the squad at 3/4.
+        try:
+            for rec in self._load_pool():
+                u = str(rec.get("uid") or "")
+                if u in results and rec.get("banned_at_server"):
+                    results[u] = "BANNED"
+        except Exception:
+            pass
         snap = {"at": time.time(), "when": when, "results": dict(results),
                 "query_ids": qids}
         self.ban_history.append(snap)

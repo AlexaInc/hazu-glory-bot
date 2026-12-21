@@ -37,7 +37,7 @@
 #include <string.h>
 #include <MinHook.h>
 
-#define VER "ff_dump v1"
+#define VER "ff_dump v2"
 #define CONN_SLOTS 8192
 #define HEX_CAP_DEFAULT 2048
 
@@ -46,6 +46,10 @@ static CRITICAL_SECTION g_cs;
 static HANDLE g_stop = NULL;
 static HMODULE g_self = NULL;
 static int g_hexcap = HEX_CAP_DEFAULT;
+/* :443 (TLS) sockets are logged UNCAPPED up to this per call so the
+   stream can be reassembled and decrypted offline (ff_decrypt.py). */
+#define HEX_CAP_TLS_DEFAULT 131072
+static int g_hexcap_tls = HEX_CAP_TLS_DEFAULT;
 static int g_hookfail = 0;
 static int g_hookok = 0;
 
@@ -58,16 +62,21 @@ static void log_raw(const char* body)
         return;
     SYSTEMTIME st;
     GetLocalTime(&st);
-    char line[8400];
-    int m = snprintf(line, sizeof(line),
+    int m = snprintf(NULL, 0,
                      "%04u-%02u-%02u %02u:%02u:%02u.%03u | %s\r\n",
                      (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
                      (unsigned)st.wHour, (unsigned)st.wMinute,
                      (unsigned)st.wSecond, (unsigned)st.wMilliseconds, body);
     if (m <= 0)
         return;
-    if (m > (int)sizeof(line))
-        m = (int)sizeof(line);
+    char* line = (char*)malloc((size_t)m + 1);
+    if (!line)
+        return;
+    snprintf(line, (size_t)m + 1,
+             "%04u-%02u-%02u %02u:%02u:%02u.%03u | %s\r\n",
+             (unsigned)st.wYear, (unsigned)st.wMonth, (unsigned)st.wDay,
+             (unsigned)st.wHour, (unsigned)st.wMinute,
+             (unsigned)st.wSecond, (unsigned)st.wMilliseconds, body);
     EnterCriticalSection(&g_cs);
     if (g_log != INVALID_HANDLE_VALUE) {
         DWORD wr = 0;
@@ -75,18 +84,25 @@ static void log_raw(const char* body)
         FlushFileBuffers(g_log);
     }
     LeaveCriticalSection(&g_cs);
+    free(line);
 }
 
 static void logf(const char* fmt, ...)
 {
-    char body[8200];
     va_list ap;
     va_start(ap, fmt);
-    int n = vsnprintf(body, sizeof(body), fmt, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
     if (n <= 0)
         return;
+    char* body = (char*)malloc((size_t)n + 1);
+    if (!body)
+        return;
+    va_start(ap, fmt);
+    vsnprintf(body, (size_t)n + 1, fmt, ap);
+    va_end(ap);
     log_raw(body);
+    free(body);
 }
 
 /* hex-encode up to cap bytes; returns bytes encoded */
@@ -108,6 +124,16 @@ static int hex_encode(char* out, int cap, const unsigned char* p, int n)
 static int hex_wsabuf(char* out, int cap, const WSABUF* bufs, DWORD cnt, int* total)
 {
     int used = 0, tot = 0;
+    if (!out || cap <= 0) {
+        /* size-only pass (total byte count, no encoding) */
+        tot = 0;
+        for (DWORD i = 0; i < cnt; i++)
+            if (bufs[i].buf && bufs[i].len)
+                tot += (int)bufs[i].len;
+        if (total)
+            *total = tot;
+        return 0;
+    }
     out[0] = 0;
     for (DWORD i = 0; i < cnt; i++) {
         const unsigned char* p = (const unsigned char*)bufs[i].buf;
@@ -209,6 +235,71 @@ static const char* conn_get(SOCKET s, char* buf, int bufsz)
     return buf;
 }
 
+/* ------------------------------------------------------------------ */
+/* per-socket stream byte offsets for :443 TLS (send and recv tracked  */
+/* separately so ff_decrypt.py can verify stream continuity via off=). */
+/* ------------------------------------------------------------------ */
+#define OFF_SLOTS 2048
+typedef struct {
+    SOCKET s;
+    unsigned long long off;
+    int used;
+} streamoff_t;
+static streamoff_t g_offs_send[OFF_SLOTS];
+static streamoff_t g_offs_recv[OFF_SLOTS];
+
+static unsigned off_hash(SOCKET s, int dir)
+{
+    unsigned h = (unsigned)(s ^ (s >> 16)) * 2654435761u + (unsigned)(dir + 1);
+    h ^= h >> 13;
+    return h;
+}
+
+/* returns the byte offset THIS chunk starts at, then advances by n */
+static unsigned long long off_add(SOCKET s, int dir, unsigned long long n)
+{
+    streamoff_t* tab = dir ? g_offs_recv : g_offs_send;
+    unsigned i = off_hash(s, dir) % OFF_SLOTS;
+    unsigned long long prev = 0;
+    EnterCriticalSection(&g_cs);
+    for (int k = 0; k < 32; k++) {
+        unsigned idx = (i + k) % OFF_SLOTS;
+        if (tab[idx].used && tab[idx].s == s) {
+            prev = tab[idx].off;
+            tab[idx].off += n;
+            LeaveCriticalSection(&g_cs);
+            return prev;
+        }
+        if (!tab[idx].used) {
+            tab[idx].used = 1;
+            tab[idx].s = s;
+            tab[idx].off = n;
+            LeaveCriticalSection(&g_cs);
+            return 0;
+        }
+    }
+    LeaveCriticalSection(&g_cs);
+    return 0; /* table full - degrade: off=0 (decryptor notes gap) */
+}
+
+static void off_del(SOCKET s)
+{
+    EnterCriticalSection(&g_cs);
+    for (int k = 0; k < OFF_SLOTS; k++) {
+        if (g_offs_send[k].used && g_offs_send[k].s == s)
+            g_offs_send[k].used = 0;
+        if (g_offs_recv[k].used && g_offs_recv[k].s == s)
+            g_offs_recv[k].used = 0;
+    }
+    LeaveCriticalSection(&g_cs);
+}
+
+static int is_tls_port(const char* addr)
+{
+    size_t n = addr ? strlen(addr) : 0;
+    return n >= 4 && strcmp(addr + n - 4, ":443") == 0;
+}
+
 static void fmt_addr(char* out, int outsz, const struct sockaddr* sa, int len)
 {
     if (!sa || len < (int)sizeof(struct sockaddr_in)) {
@@ -259,12 +350,26 @@ static int WSAAPI h_send(SOCKET s, const char* buf, int len, int flags)
 {
     char a[72];
     const char* ca = conn_get(s, a, sizeof(a));
-    char hex[2 * HEX_CAP_DEFAULT + 8] = "";
-    if (buf && len > 0)
-        hex_encode(hex, g_hexcap, (const unsigned char*)buf, len);
-    logf("SEND | tcp | %s | sock=%p | len=%d%s | hex=%s",
-         ca, (void*)(uintptr_t)s, len,
-         (buf && len > g_hexcap) ? " (TRUNC)" : "", hex);
+    int full = is_tls_port(ca);
+    int cap = full ? g_hexcap_tls : g_hexcap;
+    char* hex = (char*)malloc((size_t)2 * cap + 8);
+    if (hex) {
+        hex[0] = 0;
+        if (buf && len > 0)
+            hex_encode(hex, cap, (const unsigned char*)buf, len);
+    }
+    if (full) {
+        unsigned long long o = off_add(s, 0, (unsigned long long)(len > 0 ? len : 0));
+        logf("SEND | tcp | %s | sock=%p | len=%d%s | off=%llu | hex=%s",
+             ca, (void*)(uintptr_t)s, len,
+             (buf && len > cap) ? " (TRUNC)" : "", o,
+             hex ? hex : "(alloc-fail)");
+    } else {
+        logf("SEND | tcp | %s | sock=%p | len=%d%s | hex=%s",
+             ca, (void*)(uintptr_t)s, len,
+             (buf && len > cap) ? " (TRUNC)" : "", hex ? hex : "(alloc-fail)");
+    }
+    free(hex);
     return o_send(s, buf, len, flags);
 }
 
@@ -275,11 +380,25 @@ static int WSAAPI h_recv(SOCKET s, char* buf, int len, int flags)
     if (r > 0 && buf) {
         char a[72];
         const char* ca = conn_get(s, a, sizeof(a));
-        char hex[2 * HEX_CAP_DEFAULT + 8] = "";
-        hex_encode(hex, g_hexcap, (const unsigned char*)buf, r);
-        logf("RECV | tcp | %s | sock=%p | len=%d%s | hex=%s",
-             ca, (void*)(uintptr_t)s, r,
-             (r > g_hexcap) ? " (TRUNC)" : "", hex);
+        int full = is_tls_port(ca);
+        int cap = full ? g_hexcap_tls : g_hexcap;
+        char* hex = (char*)malloc((size_t)2 * cap + 8);
+        if (hex) {
+            hex[0] = 0;
+            hex_encode(hex, cap, (const unsigned char*)buf, r);
+        }
+        if (full) {
+            unsigned long long o = off_add(s, 1, (unsigned long long)r);
+            logf("RECV | tcp | %s | sock=%p | len=%d%s | off=%llu | hex=%s",
+                 ca, (void*)(uintptr_t)s, r,
+                 (r > cap) ? " (TRUNC)" : "", o,
+                 hex ? hex : "(alloc-fail)");
+        } else {
+            logf("RECV | tcp | %s | sock=%p | len=%d%s | hex=%s",
+                 ca, (void*)(uintptr_t)s, r,
+                 (r > cap) ? " (TRUNC)" : "", hex ? hex : "(alloc-fail)");
+        }
+        free(hex);
     }
     WSAGetLastError(); /* touch to keep compiler from eliding */
     SetLastError(err);
@@ -330,6 +449,7 @@ static int WSAAPI h_connect(SOCKET s, const struct sockaddr* name, int namelen)
     char a[72] = "?";
     if (name)
         fmt_addr(a, sizeof(a), name, namelen);
+    off_del(s); /* new connection generation for this socket handle */
     conn_set(s, a);
     logf("CONN | sock=%p | %s", (void*)(uintptr_t)s, a);
     return o_connect(s, name, namelen);
@@ -341,6 +461,7 @@ static int WSAAPI h_closesocket(SOCKET s)
     const char* ca = conn_get(s, a, sizeof(a));
     logf("CLOSE | sock=%p | %s", (void*)(uintptr_t)s, ca);
     conn_del(s);
+    off_del(s);
     return o_closesocket(s);
 }
 
@@ -349,12 +470,30 @@ static int WSAAPI h_WSASend(SOCKET s, LPWSABUF bufs, DWORD cnt, LPDWORD sent,
 {
     char a[72];
     const char* ca = conn_get(s, a, sizeof(a));
-    char hex[2 * HEX_CAP_DEFAULT + 8] = "";
+    int full = is_tls_port(ca);
+    int cap = full ? g_hexcap_tls : g_hexcap;
+    char* hex = (char*)malloc((size_t)2 * cap + 8);
     int total = 0;
-    hex_wsabuf(hex, g_hexcap, bufs, cnt, &total);
-    logf("SEND | tcp | %s | sock=%p | len=%d%s | hex=%s",
-         ca, (void*)(uintptr_t)s, total,
-         (total > g_hexcap) ? " (TRUNC)" : "", hex);
+    if (hex) {
+        hex[0] = 0;
+        hex_wsabuf(hex, cap, bufs, cnt, &total);
+    } else {
+        int dummy = 0;
+        hex_wsabuf(NULL, 0, bufs, cnt, &dummy);
+        total = dummy;
+    }
+    if (full) {
+        unsigned long long o = off_add(s, 0, (unsigned long long)total);
+        logf("SEND | tcp | %s | sock=%p | len=%d%s | off=%llu | hex=%s",
+             ca, (void*)(uintptr_t)s, total,
+             (total > cap) ? " (TRUNC)" : "", o,
+             hex ? hex : "(alloc-fail)");
+    } else {
+        logf("SEND | tcp | %s | sock=%p | len=%d%s | hex=%s",
+             ca, (void*)(uintptr_t)s, total,
+             (total > cap) ? " (TRUNC)" : "", hex ? hex : "(alloc-fail)");
+    }
+    free(hex);
     return o_WSASend(s, bufs, cnt, sent, flags, ov, cr);
 }
 
@@ -367,12 +506,30 @@ static int WSAAPI h_WSARecv(SOCKET s, LPWSABUF bufs, DWORD cnt, LPDWORD recvd,
     if (r == 0 && n > 0 && bufs) {
         char a[72];
         const char* ca = conn_get(s, a, sizeof(a));
-        char hex[2 * HEX_CAP_DEFAULT + 8] = "";
+        int full = is_tls_port(ca);
+        int cap = full ? g_hexcap_tls : g_hexcap;
+        char* hex = (char*)malloc((size_t)2 * cap + 8);
         int total = 0;
-        hex_wsabuf(hex, g_hexcap, bufs, cnt, &total);
-        logf("RECV | tcp | %s | sock=%p | len=%lu%s | hex=%s",
-             ca, (void*)(uintptr_t)s, (unsigned long)n,
-             ((int)n > g_hexcap) ? " (TRUNC)" : "", hex);
+        if (hex) {
+            hex[0] = 0;
+            hex_wsabuf(hex, cap, bufs, cnt, &total);
+        } else {
+            int dummy = 0;
+            hex_wsabuf(NULL, 0, bufs, cnt, &dummy);
+            total = dummy;
+        }
+        if (full) {
+            unsigned long long o = off_add(s, 1, (unsigned long long)n);
+            logf("RECV | tcp | %s | sock=%p | len=%lu%s | off=%llu | hex=%s",
+                 ca, (void*)(uintptr_t)s, (unsigned long)n,
+                 ((int)n > cap) ? " (TRUNC)" : "", o,
+                 hex ? hex : "(alloc-fail)");
+        } else {
+            logf("RECV | tcp | %s | sock=%p | len=%lu%s | hex=%s",
+                 ca, (void*)(uintptr_t)s, (unsigned long)n,
+                 ((int)n > cap) ? " (TRUNC)" : "", hex ? hex : "(alloc-fail)");
+        }
+        free(hex);
     } else if (r == WSA_IO_PENDING) {
         char a[72];
         const char* ca = conn_get(s, a, sizeof(a));
@@ -633,6 +790,12 @@ BOOL WINAPI DllMain(HMODULE hModule, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(hModule);
         InitializeCriticalSection(&g_cs);
 
+        const char* et = getenv("FF_DUMP_MAX_HEX_TLS");
+        if (et && *et) {
+            int v = atoi(et);
+            if (v >= 4096 && v <= 1048576)
+                g_hexcap_tls = v;
+        }
         const char* e = getenv("FF_DUMP_MAX_HEX");
         if (e) {
             int v = atoi(e);

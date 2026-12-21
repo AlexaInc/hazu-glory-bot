@@ -274,7 +274,7 @@ def _launch_through_app(env):
             "uid": f"77000{i}", "password": "STUBPASS", "account_id": f"88000{i}",
             "name": f"HAZU_ENV_{i}", "jwt_token": f"stub.jwt.{i}",
             "server_url": "https://clientbp.ggpolarbear.com",
-            "functional_addrs": "202.81.106.94:39699",
+            "functional_addrs": "202.181.78.200:39698",
             "informational_addrs": "202.81.106.13:39801",
             "server_time": 1234567890,
             "aes_ak": A.AES_KEY.hex(), "iv_i": A.AES_IV.hex(),

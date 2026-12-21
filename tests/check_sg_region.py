@@ -106,7 +106,7 @@ def fake_generate_batch(count=4, region="BD", prefix="STR", active_mode=True, pl
             "name": f"HAZU_SG_{['Alpha','Bravo','Charlie','Delta'][i-1]}",
             "jwt_token": f"stub.jwt.{i}", "token": f"stub.jwt.{i}",
             "server_url": "https://clientbp.ggpolarbear.com",
-            "functional_addrs": "202.81.106.94:39699",
+            "functional_addrs": "202.181.78.200:39698",
             "informational_addrs": "202.81.106.13:39801",
             "server_time": int(time.time()), "aes_ak": app.AES_KEY.hex(), "iv_i": app.AES_IV.hex(),
             "level": 2, "exp": 48, "access_token": "stub.access", "region": "SG",

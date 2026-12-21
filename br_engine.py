@@ -54,6 +54,7 @@ except ImportError:
     import JXE_XT
     import JXE_X
 import thunderFF_pb2
+import match_pb
 try:
     import reqClan_pb2
     _CLAN_PB_AVAILABLE = True
@@ -324,6 +325,14 @@ SQUAD_LEADER_ROOM_WAIT = 3.0
 # itself moves to the NEW room -> the server disbands within seconds and the
 # squad requeues forever (the churn that also draws ban attention).
 _LEADER_ROOM_FRESH_S = 4.0
+# run#21 SG found-push fallback latch — MUST be module scope: the ADOPTS
+# branches live in functional_battle_royale (NOT _member_match_trigger,
+# which ends at line ~6766), so a function-local name there resolves as a
+# global and raises NameError (45x at run#23 login). Per-uid + epoch-keyed: each
+# account adopts at most once per team epoch (a single shared key would
+# let the first adopter lock out the other squad mates — run#23 1/3); item assignment never
+# rebinds the name, so no nonlocal is needed anywhere.
+_ADOPTED_ROOM = {}
 
 
 def _leader_room_fresh(lroom, now=None, window=None) -> bool:
@@ -965,12 +974,12 @@ def _reuse_state_save(ts: dict) -> None:
 
 
 def _new_team_state():
-    return {'peers': {}, 'known_uids': set(), 'fixed_leader': None, 'leader_uid': None, 'team_code': None, 'pk_code': None, 'searching': False, 'search_started_at': None, 'epoch': 0, 'consecutive_search_timeouts': 0, 'members': set(), 'confirmed_members': set(), 'last_accept': {}, 'ready_event': None, 'members_lock': asyncio.Lock(), 'lock': asyncio.Lock(), 'match_rooms': {}, 'room_desync': 0, 'room_shared': 0,
+    return {'peers': {}, 'known_uids': set(), 'fixed_leader': None, 'leader_uid': None, 'team_code': None, 'pk_code': None, 'searching': False, 'search_started_at': None, 'epoch': 0, 'consecutive_search_timeouts': 0, 'members': set(), 'confirmed_members': set(), 'ready_members': set(), 'ready_seq': 0, 'all_ready_event': None, 'confirmed_event': None, 'last_accept': {}, 'ready_event': None, 'members_lock': asyncio.Lock(), 'lock': asyncio.Lock(), 'match_rooms': {}, 'room_desync': 0, 'room_shared': 0,
             'mode_active': None, 'mode_pending': None, 'mode_applied_at': None, 'mode_switches': 0,
             'squad_team_alive': False, 'persist_team_code': None, 'reuse_attempts': 0,
             '_group_id': None}
 
-async def _trigger_squad_restart(ts: dict, reason: str='Squad restart'):
+async def _trigger_squad_restart(ts: dict, reason: str='Squad restart', rotate_leader: bool=False):
     async with ts['lock']:
         ts['epoch'] = int(ts.get('epoch', 0)) + 1
         ts['searching'] = False
@@ -978,13 +987,42 @@ async def _trigger_squad_restart(ts: dict, reason: str='Squad restart'):
         ts['team_code'] = None
         ts['pk_code'] = None
         ts['last_accept'] = {}
-        if ts.get('fixed_leader'):
+        if rotate_leader and len(ts.get('known_uids') or ()) > 1:
+            # JXE ref786-819: cycle the leader so a fresh account drives
+            # the next create (one muted/refusing creator must not stall
+            # the whole squad forever).
+            ordered_uids = sorted(str(u) for u in ts['known_uids'])
+            cur_ldr = str(ts.get('fixed_leader') or ts.get('leader_uid') or '')
+            if cur_ldr in ordered_uids:
+                nxt_idx = (ordered_uids.index(cur_ldr) + 1) % len(ordered_uids)
+                nxt_ldr = ordered_uids[nxt_idx]
+            else:
+                nxt_ldr = ordered_uids[0]
+            ts['fixed_leader'] = nxt_ldr
+            ts['leader_uid'] = nxt_ldr
+        elif ts.get('fixed_leader'):
             ts['leader_uid'] = ts['fixed_leader']
         ev = ts.get('ready_event')
         if ev is not None:
             ev.set()
+    # JXE ref: every peer leaves any stale server team on rebuild —
+    # members sitting inside an old team silently ignore invites and
+    # join-by-code (the 1/4 invite-storm deadlock).
+    for p_uid, p_info in list((ts.get('peers') or {}).items()):
+        try:
+            w = p_info.get('writer')
+            k = p_info.get('key')
+            iv = p_info.get('iv')
+            pdata = p_info.get('data') or {}
+            if w and (not w.is_closing()) and k and iv:
+                reg = str(pdata.get('region', 'BD') or 'BD')
+                aid = int(pdata.get('account_id') or p_uid)
+                w.write(leave_team(aid, k, iv, region=reg))
+        except Exception:
+            pass
     await _team_member_reset(keep_leader=False, ts=ts)
-    print_warning(f"[SQUAD] {reason} (cycle #{ts['epoch']})")
+    _ldr_note = f" | next leader: {ts['fixed_leader']}" if rotate_leader and ts.get('fixed_leader') else ''
+    print_warning(f"[SQUAD] {reason}{_ldr_note} (cycle #{ts['epoch']})")
 _team_state = _new_team_state()
 _team_state['_group_id'] = 'default'
 _reuse_state_apply(_team_state, 'default')
@@ -1040,6 +1078,11 @@ async def _team_member_join(uid, ts=None, confirmed: bool=False):
         if confirmed:
             ts.setdefault('confirmed_members', set()).add(uid)
         after = len(ts['members'])
+        conf_after = len(ts.get('confirmed_members', set()))
+    if confirmed and conf_after >= TEAM_SIZE:
+        cev = ts.get('confirmed_event')
+        if cev is not None:
+            cev.set()
     if after != before:
         print_success(f'[TEAM]  In team ({after}/{TEAM_SIZE}) | joined: {uid}')
         if after >= TEAM_SIZE:
@@ -1061,17 +1104,34 @@ async def _team_member_leave(uid, ts=None):
     async with ts['members_lock']:
         ts['members'].discard(str(uid))
         ts.setdefault('confirmed_members', set()).discard(str(uid))
+        ts.setdefault('ready_members', set()).discard(str(uid))
 
 async def _team_member_count(ts=None):
     ts = ts or _team_state
     async with ts['members_lock']:
         return len(ts['members'])
 
+async def _team_member_mark_ready(uid, ts=None):
+    """OB56 ready-handshake (JXE mirror): record that this account has
+    just sent ready_for_game; fire all_ready_event at full squad size."""
+    ts = ts or _team_state
+    uid = str(uid)
+    async with ts['members_lock']:
+        rm = ts.setdefault('ready_members', set())
+        rm.add(uid)
+        cnt = len(rm)
+    if cnt >= TEAM_SIZE:
+        aev = ts.get('all_ready_event')
+        if aev is not None:
+            aev.set()
+    return cnt
+
 async def _team_member_reset(keep_leader=True, ts=None):
     ts = ts or _team_state
     async with ts['members_lock']:
         ts['members'].clear()
         ts.setdefault('confirmed_members', set()).clear()
+        ts.setdefault('ready_members', set()).clear()
         if keep_leader and ts['leader_uid']:
             ts['members'].add(ts['leader_uid'])
             ts['confirmed_members'].add(ts['leader_uid'])
@@ -1158,7 +1218,7 @@ def cache_get(uid):
                                 _dc_epoch = 0.0
                             jwt = a.get('jwt_token') or a.get('token')
                             if jwt:
-                                e = {'account_id': int(a.get('account_id') or _jwt_account_id(jwt) or uid), 'nickname': a.get('nickname') or a.get('name') or f'HAZU_{str(uid)[-4:]}', 'region': a.get('region', 'BD'), 'level': int(a.get('level', 2) or 2), 'exp': int(a.get('exp', 48) or 48), 'likes': 0, 'token': jwt, 'server_time': int(a.get('server_time') or time.time()), 'aes_ak': bytes.fromhex(a['aes_ak']) if a.get('aes_ak') and isinstance(a['aes_ak'], str) else a.get('aes_ak') or AES_KEY, 'iv_i': bytes.fromhex(a['iv_i']) if a.get('iv_i') and isinstance(a['iv_i'], str) else a.get('iv_i') or AES_IV, 'functional_addrs': a.get('functional_addrs') or '202.81.106.94:39699', 'informational_addrs': a.get('informational_addrs') or '202.81.106.13:39801', 'release_version': 'OB56', 'client_version': '1.132.21', 'server_url': a.get('server_url') or 'https://clientbp.ppmainecoonghj.com', 'login_host': a.get('server_url') or 'https://clientbp.ppmainecoonghj.com', 'login_payload_data': b'', 'auth_type': 'guest', 'auth_uid': str(uid), 'auth_password': a.get('password', ''), 'access_token': a.get('access_token', ''), 'cached_at': _dc_epoch}
+                                e = {'account_id': int(a.get('account_id') or _jwt_account_id(jwt) or uid), 'nickname': a.get('nickname') or a.get('name') or f'HAZU_{str(uid)[-4:]}', 'region': a.get('region', 'BD'), 'level': int(a.get('level', 2) or 2), 'exp': int(a.get('exp', 48) or 48), 'likes': 0, 'token': jwt, 'server_time': int(a.get('server_time') or time.time()), 'aes_ak': bytes.fromhex(a['aes_ak']) if a.get('aes_ak') and isinstance(a['aes_ak'], str) else a.get('aes_ak') or AES_KEY, 'iv_i': bytes.fromhex(a['iv_i']) if a.get('iv_i') and isinstance(a['iv_i'], str) else a.get('iv_i') or AES_IV, 'functional_addrs': a.get('functional_addrs') or '202.181.78.200:39698', 'informational_addrs': a.get('informational_addrs') or '202.81.106.13:39801', 'release_version': 'OB56', 'client_version': '1.132.21', 'server_url': a.get('server_url') or 'https://clientbp.ppmainecoonghj.com', 'login_host': a.get('server_url') or 'https://clientbp.ppmainecoonghj.com', 'login_payload_data': b'', 'auth_type': 'guest', 'auth_uid': str(uid), 'auth_password': a.get('password', ''), 'access_token': a.get('access_token', ''), 'cached_at': _dc_epoch}
                                 cache[str(uid)] = e
                                 break
             except Exception:
@@ -1176,7 +1236,7 @@ def cache_get(uid):
                                     if str(a.get('uid')) == str(uid):
                                         jwt = a.get('jwt_token') or a.get('token')
                                         if jwt:
-                                            e = {'account_id': int(a.get('account_id') or _jwt_account_id(jwt) or uid), 'nickname': a.get('nickname') or a.get('name') or f'HAZU_{str(uid)[-4:]}', 'region': tdata.get('region', 'BD'), 'level': int(a.get('level', 2) or 2), 'exp': int(a.get('exp', 48) or 48), 'likes': 0, 'token': jwt, 'server_time': int(a.get('server_time') or time.time()), 'aes_ak': bytes.fromhex(a['aes_ak']) if a.get('aes_ak') and isinstance(a['aes_ak'], str) else a.get('aes_ak') or AES_KEY, 'iv_i': bytes.fromhex(a['iv_i']) if a.get('iv_i') and isinstance(a['iv_i'], str) else a.get('iv_i') or AES_IV, 'functional_addrs': a.get('functional_addrs') or '202.81.106.94:39699', 'informational_addrs': a.get('informational_addrs') or '202.81.106.13:39801', 'release_version': 'OB56', 'client_version': '1.132.21', 'server_url': a.get('server_url') or 'https://clientbp.ppmainecoonghj.com', 'login_host': a.get('server_url') or 'https://clientbp.ppmainecoonghj.com', 'login_payload_data': b'', 'auth_type': 'guest', 'auth_uid': str(uid), 'auth_password': a.get('password', ''), 'access_token': a.get('access_token', ''), 'cached_at': 0}
+                                            e = {'account_id': int(a.get('account_id') or _jwt_account_id(jwt) or uid), 'nickname': a.get('nickname') or a.get('name') or f'HAZU_{str(uid)[-4:]}', 'region': tdata.get('region', 'BD'), 'level': int(a.get('level', 2) or 2), 'exp': int(a.get('exp', 48) or 48), 'likes': 0, 'token': jwt, 'server_time': int(a.get('server_time') or time.time()), 'aes_ak': bytes.fromhex(a['aes_ak']) if a.get('aes_ak') and isinstance(a['aes_ak'], str) else a.get('aes_ak') or AES_KEY, 'iv_i': bytes.fromhex(a['iv_i']) if a.get('iv_i') and isinstance(a['iv_i'], str) else a.get('iv_i') or AES_IV, 'functional_addrs': a.get('functional_addrs') or '202.181.78.200:39698', 'informational_addrs': a.get('informational_addrs') or '202.81.106.13:39801', 'release_version': 'OB56', 'client_version': '1.132.21', 'server_url': a.get('server_url') or 'https://clientbp.ppmainecoonghj.com', 'login_host': a.get('server_url') or 'https://clientbp.ppmainecoonghj.com', 'login_payload_data': b'', 'auth_type': 'guest', 'auth_uid': str(uid), 'auth_password': a.get('password', ''), 'access_token': a.get('access_token', ''), 'cached_at': 0}
                                             cache[str(uid)] = e
                                             break
                                 if e:
@@ -1209,7 +1269,7 @@ def cache_get(uid):
         else:
             e['login_payload_data'] = b''
     if not e.get('functional_addrs'):
-        e['functional_addrs'] = '202.81.106.94:39699'
+        e['functional_addrs'] = '202.181.78.200:39698'
     if isinstance(e.get('aes_ak'), str) and e['aes_ak']:
         try:
             e['aes_ak'] = bytes.fromhex(e['aes_ak'])
@@ -1380,7 +1440,12 @@ async def equip_homer_with_refresh(account_data, jwt, surl, rel, tag=''):
     pwd = str(acct.get('auth_password') or '')
     gc = _GC()
     try:
-        ok = gc.equip_homer(jwt, surl, rel)
+        # to_thread (2026-12-20, run #9 RCA): equip_homer does TWO sync
+        # requests POSTs + time.sleep(0.4) — called straight on the event
+        # loop by 4 squad accounts every ~1s it starved every timer
+        # (roster-wait sleep(0.1) measured2.07s/iteration, dilating the
+        # roster wait to83s and blowing the UDP handshake budget).
+        ok = await asyncio.to_thread(gc.equip_homer, jwt, surl, rel)
     except Exception as e:
         print_warning(f'[EQUIP] {oid or uid} equip error: {e}')
         return False
@@ -1763,7 +1828,11 @@ def create_packet(Pk, N, K, V):
 
 def _sq_prefix(base, region='BD'):
     return base + '07'  # official SG session line (dump 2026-12-19: KA/OnLine/cmd03 all 0x07)
-OB55_MAP_RESOURCES = [{1: 3, 2: 394}, {1: 4, 2: 391}, {1: 5, 2: 192}, {1: 29, 2: 204}, {1: 22, 2: 120}, {1: 14, 2: 175}, {1: 21}]
+# OB56 map-resource ids (JXE ref OB56_MAP_RESOURCES:395/392). The old
+# OB55 values (394/391) made the server silently DROP team creates — no
+# response frame at all — which starved every formation after the team
+# lineage expired (2026-12-21 field evidence: create silence from14:32).
+OB55_MAP_RESOURCES = [{1: 3, 2: 395}, {1: 4, 2: 392}, {1: 5, 2: 192}, {1: 29, 2: 204}, {1: 22, 2: 120}, {1: 14, 2: 175}, {1: 21}]
 
 def create_team(key, iv, region='BD', game_version='1.132.21', mode=1, match_mode=1):
     # mode/match_mode come from MATCH_MODES (BR_RANKED: 1/1,
@@ -1772,12 +1841,26 @@ def create_team(key, iv, region='BD', game_version='1.132.21', mode=1, match_mod
     # br_create_squad_pkt field9=1 with match_mode1; ref BR create field9=2).
     region = 'SG'  # SG-only policy
     cmd = _sq_prefix('05', region)
+    # run #17 REFUTED: field9 = mode carrier (9:6 -> server assigns
+    # gm15/mm6; remapping to9:2 made the server assign gm1/mm1 — wrong
+    # queue). Mirror match_mode (original behavior) is CORRECT.
     fields = {1: 1, 2: {2: bytes.fromhex('01'), 3: int(mode), 4: 3, 5: 'en', 8: {1: 'IDC3', 2: 123, 3: region}, 9: int(match_mode), 10: bytes.fromhex('01090a0b1219202729'), 11: 1, 13: int(match_mode), 14: {1: '08FBA33B4BABE2790205390333330000009700050092005F72697EB2134DCBB2467625142201040e38e848dc0e748c3f6aa04d81000000ff1113090dcacfa16d', 2: 478, 3: '7e585d55', 4: 'y[Z]', 6: 12, 7: '15686677735a7506101c', 8: str(game_version), 9: 3, 10: 1, 11: '03626253513637754174'}, 19: 329, 21: bytes.fromhex('374f521955'), 24: OB55_MAP_RESOURCES, 27: 'a_6534489873065906362'}}
     return create_packet(create_proto(fields).hex(), cmd, key, iv)
 
 def team_fresh(account_id, key, iv, region='BD'):
     cmd = _sq_prefix('05', region)
     return create_packet(create_proto({1: 72, 2: {1: int(account_id)}}).hex(), cmd, key, iv)
+
+
+def leave_team(account_id, key, iv, region='BD'):
+    """op7 — leave the current server team (JXE ref br_engine 1448-1451).
+
+    The server rejects create_team while the account still sits in a
+    stale team (051801), and invites/join-by-code to members inside an
+    old team are silently dropped — leave first, then re-form.
+    """
+    cmd = _sq_prefix('05', region)
+    return create_packet(create_proto({1: 7, 2: {1: int(account_id)}}).hex(), cmd, key, iv)
 
 def invite_player_in_team(target_uid, key, iv, region='BD'):
     reg = str(region).upper() if region else 'BD'
@@ -1829,6 +1912,12 @@ def join_team_by_code(code, key, iv, region='BD', game_version='1.132.21'):
 
 
 def start_match_team(account_id, key, iv, region='BD', mode=1, match_mode=1):
+    # run #18: Dec15-exact body (commit 7a7c1d5 — the proven-working
+    # squad start: cs_rank_verify.log 15:28:04, all4 found same second,
+    # gm15/mm6): {1:9, 2:{1:uid, 3:mode, 4:3, 7:IDC3/410, 8/13/14:mm}.
+    # The run #12 minimal variant {1:9,2:{1:uid,7:idc-list}} and run #16
+    # cmd03-only were both refuted solo; run #17 showed field2.3/8/13/14
+    # carry the mode (9:6 -> assignment15/6,9:2 -> gm1/mm1 wrong queue).
     cmd = _sq_prefix('05', region)
     reg = str(region).upper() if region else 'BD'
     fields = {1: 9, 2: {1: int(account_id), 3: int(mode), 4: 3, 7: {1: 'IDC3', 2: 410, 3: reg}, 8: int(match_mode), 13: int(match_mode), 14: int(match_mode)}}
@@ -3034,7 +3123,10 @@ _PROC_T0 = time.monotonic()
 async def keepalive_ping(sock, ip, port, key_bytes, mask, stop_event):
     nr = _sync_layouts_from_mask(mask)[1]
     nr_s = ''.join(str(c) for c in nr)
-    ping_keys = [102, 109, 105, 108, 107, 110, 111, 112]
+    # Dec19 official dump: C2S UDP_PING (cmd3) every ~1.0s, msg_key chosen
+    # from the official unreliable band 100..109 (observed 64..6d), nr-layout
+    # hdr so=0 flags=0, body = u32LE monotonic-ms counter + 2 zero bytes.
+    ping_keys = list(range(100, 110))
     loop = asyncio.get_running_loop()
     i = 0
     while not stop_event.is_set():
@@ -3049,7 +3141,7 @@ async def keepalive_ping(sock, ip, port, key_bytes, mask, stop_event):
             pass
         i += 1
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=bypass_packet_jitter(3.0, 0.4))
+            await asyncio.wait_for(stop_event.wait(), timeout=bypass_packet_jitter(1.0, 0.2))
         except asyncio.TimeoutError:
             pass
 
@@ -3353,10 +3445,10 @@ def build_join_info_head(account_id, game_mode=15, match_mode=1, map_id=1,
     b.append(1); b.append(int(game_mode) & 0xFF); _cs_put_varint(b, room)
     b.append(int(map_id) & 0xFF); b.append(0)
     _cs_put_varint(b, 0); _cs_put_varint(b, 0); b.append(0); b.append(int(is_emulator) & 0xFF)
-    b.append(0); b.append(1); b.append(2); b.append(3)
+    b.append(1); b.append(1); b.append(1); b.append(3)
     b.append(int(enable_antihack_tick) & 0xFF); b.append(1)
     _cs_put_string(b, country); _cs_put_varint(b, 0)
-    b.append(1); b.append(2); b.append(0); b.append(1); b.append(0); b.append(0); b.append(4)
+    b.append(1); b.append(3); b.append(0); b.append(1); b.append(0); b.append(0); b.append(4)
     _cs_put_string(b, client_version); _cs_put_string(b, client_version_code); _cs_put_string(b, client_url)
     b.append(0); b.append(0)
     _cs_put_varint(b, int(friend_count)); b.append(0)
@@ -3366,10 +3458,10 @@ def build_join_info_head(account_id, game_mode=15, match_mode=1, map_id=1,
     _cs_put_varint(b, 0); _cs_put_string(b, ""); _cs_put_varint(b, 0)
     b.append(0); b.append(1); b.append(0); b.append(0)
     _cs_put_varint(b, 0); _cs_put_varint(b, 0); b.append(0); b.append(1)
-    _cs_put_string(b, ""); _cs_put_varint(b, 0); b.append(0); b.append(0); b.append(0)
+    _cs_put_string(b, ""); _cs_put_varint(b, 2); b.append(0); b.append(0); b.append(3)
     b.append(int(match_mode) & 0xFF); b.append(0)
     _cs_put_varint(b, int(session_tag)); b.append(2); b.append(0)
-    _cs_put_string(b, client_ip or ""); _cs_put_string(b, "")
+    _cs_put_string(b, client_ip or "")
     return bytes(b)
 
 
@@ -3391,18 +3483,33 @@ async def build_cs_long_join_packets(token, udp_key, match_code, account_id,
     key_bytes = bytes.fromhex(udp_key) if udp_key else bytes(16)
     jt = (token or '').strip()
     et = jt.encode('utf-8')
-    part1, part2 = _cs_split_token(et)
+    # Dec19 official join splits the ranked token at 1060 (c810 = zig 1060),
+    # not the legacy 85% boundary — byte-diffed against the capture.
+    part1, part2 = et[:_CS_TOKEN_SPLIT], et[_CS_TOKEN_SPLIT:]
     pb = bytearray()
     _cs_put_string(pb, part1)
+    # Dec19 official 447 carries two trailing empty fields after part1
+    # (content ends ...NFdrNDR 0000; clen 1064 = zig2+1060+0000).
+    pb += b"\x00\x00"
     thunder = [_sync_sv_frame(94, match_code, 2, 447, 0, 1, bytes(pb), key_bytes).hex()]
+    # Dec19 official sends a SECOND cmd447 (oid1) between the token frame and
+    # the 448 post: uleb0 + zig(64-hex fingerprint) + zig(376) session blob
+    # (content = 445B exactly). The real fingerprint/blob are session-opaque
+    # (not udp_key-encrypted, not derivable), so emit the byte structure with
+    # a token-derived fingerprint — also restores official oid layout 0/1/2.
+    b2 = bytearray()
+    _cs_put_varint(b2, 0)
+    _cs_put_string(b2, hashlib.sha256(jt.encode('utf-8')).hexdigest().encode())
+    _cs_put_string(b2, bytes(376))
+    thunder.append(_sync_sv_frame(94, match_code, 2, 447, 1, 1, bytes(b2), key_bytes).hex())
     body = bytearray(build_join_info_head(
         account_id, game_mode=game_mode, match_mode=match_mode, map_id=map_id,
-        country=region or 'BD', client_version=client_version or '1.132.21',
-        client_version_code=client_version_code or '2019121492',
+        country=region or 'BD', client_version='1.135.4',
+        client_version_code='2019121489',
         match_id=int(block_val or 0),
         client_ip=(server_ip.split(':')[0] if server_ip else '')))
     _cs_put_string(body, part2)
-    sharma = _sync_sv_frame(90, match_code, 2, 448, 1, 1, bytes(body), key_bytes).hex()
+    sharma = _sync_sv_frame(90, match_code, 2, 448, 2, 1, bytes(body), key_bytes).hex()
     return thunder, sharma
 
 
@@ -4420,6 +4527,47 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
     stat_uid = str(bot_uid or account_id)
     move_state = MoveState()
     move_state.owner_uid = uid_str
+    # pb8006 roster (match_pb session stores it on the team state) — seed
+    # the sid->uid map the formation/kill logic reads, as a substitute for
+    # the cmd101 PLAYER_JOIN roster that post-OB56 arrives (if at all) only
+    # after the pb join our bot never used to send.
+    # 2026-12-20 run #9 RCA: the old sequential wait ran FROM match-found
+    # while the pb join only lands ~+14s (dispatch+connect), and it blocked
+    # the UDP handshake past its budget (empty roster -> +83s dilation ->
+    # instant handshake timeout at found+30s). Seed in the BACKGROUND:
+    # handshake starts immediately; the event wakes the seeder the moment
+    # the pb session stores a roster (or gives up bounded at 20s).
+    async def _seed_roster_bg():
+        try:
+            if not isinstance(team_state, dict):
+                return
+            _ev = team_state.setdefault('pb_roster_event', asyncio.Event())
+            _pb_ros = team_state.get("pb_roster")
+            if not _pb_ros:
+                try:
+                    await asyncio.wait_for(_ev.wait(), timeout=20.0)
+                except asyncio.TimeoutError:
+                    pass
+                _pb_ros = team_state.get("pb_roster")
+            if _pb_ros:
+                for _u in _pb_ros:
+                    try:
+                        move_state.roster_full[int(str(_u)) & 0xFF] = str(_u)
+                    except Exception:
+                        pass
+                print_info(f"[PB8006] seeded roster {list(_pb_ros)} "
+                           f"(+{time.time() - t0:.1f}s since match-found)")
+            else:
+                print_info(f'[PB8006] roster empty after 20s '
+                           f'(+{time.time() - t0:.1f}s) — handshake proceeds')
+        except Exception:
+            pass
+    try:
+        _to_cancel.append(asyncio.create_task(_seed_roster_bg()))
+    except Exception:
+        pass
+    _dbg_t = time.time()
+    print_info(f'[MATCH #{match_index}] dbg: pre-split +{time.time() - t0:.1f}s')
     completed = False
     try:
         ip, port = server_ip_port.split(':')
@@ -4435,18 +4583,29 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
         # Empty body is the ZX-audit guess (phone-unproven) — same as REF.
         loading_end_points: set = set()
 
+        _loading_end_pair_bytes: list = []
         def _send_loading_end_pair():
-            """cmd899 pair per the public reference implementation
-            (autoshow app.py _emit_startup_burst, PCAP-verified OB55 flow):
-            TWO frames on the FULL ru layout (field codes include oid+len),
-            msg_key 0x60, so=2, flags=1, oid=2 and oid=8, empty body.
-            The previous single frame (msg_key 104, nr layout, so=0, oid=None)
-            was the REF/ZX phone-unproven guess."""
-            _ru, _nr = _sync_layouts_from_mask(match_code)
-            _ru_s = ''.join(str(c) for c in _ru)
-            for _oid in (2, 8):
-                pkt = _sync_build_packet(0x60, _ru_s, 2, 899, _oid, 1, b'',
-                                         udp_key_bytes)
+            """cmd899 pair (PCAP-verified OB55 flow): TWO frames on the FULL
+            ru layout, msg_key 0x60, so=2, flags=1, empty body.
+            OID DISCIPLINE (Dec19 official dump, run #28 RCA): the reliable
+            channel is a CONTIGUOUS oid stream — official sends 447/447/448
+            at oids 0/1/2 then 1364@3, 737@4, 1079@5... never skipping. The
+            old fixed oids (2, 8) collided with sharma's oid2 and left a
+            3..7 hole: the server acked only up to oid2 (srv_ack=3) and
+            NEVER processed our LOADING_END -> round never started -> no
+            own-state/spawn. Build the pair ONCE from the shared c2s_order;
+            retries resend the SAME bytes => idempotent RUDP dedup."""
+            nonlocal c2s_order
+            if not _loading_end_pair_bytes:
+                _ru, _nr = _sync_layouts_from_mask(match_code)
+                _ru_s = ''.join(str(c) for c in _ru)
+                for _n in range(2):
+                    _oid = c2s_order
+                    c2s_order += 1
+                    _loading_end_pair_bytes.append(
+                        _sync_build_packet(0x60, _ru_s, 2, 899, _oid, 1, b'',
+                                           udp_key_bytes))
+            for pkt in _loading_end_pair_bytes:
                 transport.sendto(pkt, (rip, port))
 
         def _send_loading_end(point):
@@ -4930,7 +5089,7 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                                + (f' | cs={_sm}' if _sm else ''))
             diag_task = asyncio.create_task(_cs_diag_loop())
         last_activity = time.time()
-        print_info(f'[MATCH #{match_index}] UDP Handshake -> {server_ip_port}')
+        print_info(f'[MATCH #{match_index}] UDP Handshake -> {server_ip_port} (+{time.time() - t0:.1f}s since match-found, +{time.time() - _dbg_t:.1f}s since init)')
 
         async def start_workers():
             nonlocal anti_task, move_task, tick_task, anti_started
@@ -5011,10 +5170,13 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                         # msg_key in [90,100) — decode classifies reliable
                         # as msg_key < MSG_KEY_MID(100). The old 0x6B(107)
                         # sat in the UNRELIABLE band (skill acks 1/11).
+                        # OID: contiguous c2s_order (run #28 RCA — random
+                        # oids stall the server's reliable watermark).
                         _r_pkt = _sync_build_packet(_rnd.randint(90, 99),
                                                     _ru_s, 2, 248,
-                                                    _rnd.randint(100, 60000), 1,
+                                                    c2s_order, 1,
                                                     content, udp_key_bytes)
+                        c2s_order += 1
                         if transport is not None:
                             transport.sendto(_r_pkt, (rip, port))
                     except Exception:
@@ -5055,12 +5217,17 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
             def _send_rel(cmd, body):
                 # Reliable framing mirrors the skill loop's so=2 pair; the
                 # msg_key band is ref gen_msg_key (reliable = 90..99).
+                # OID: contiguous c2s_order (run #28 RCA — random oids
+                # stall the server's reliable watermark at the last
+                # contiguous frame).
+                nonlocal c2s_order
                 if transport is None or not _ru_s:
                     return False
                 try:
                     pkt = _sync_build_packet(random.randint(90, 99), _ru_s, 2,
-                                             cmd, random.randint(100, 60000), 1,
+                                             cmd, c2s_order, 1,
                                              body, udp_key_bytes)
+                    c2s_order += 1
                     transport.sendto(pkt, (rip, port))
                     return True
                 except Exception:
@@ -5221,8 +5388,13 @@ async def play_game(server_ip_port, thunder, sharma, udp_key, match_code, accoun
                         pass
                     udp_stats['hello_retries'] += 1
                     last_activity = now
-                if now - t0 > 30.0:
-                    print_warning(f'[MATCH #{match_index}] Handshake timeout')
+                # 2026-12-20: re-based from match-found (t0) to handshake
+                # init (_dbg_t) — run #9's83s roster wait made t0+30 long
+                # past by the time the first hello went out, so this check
+                # fired in the SAME second as the send and killed the
+                # handshake before any reply could arrive.
+                if now - _dbg_t > 30.0:
+                    print_warning(f'[MATCH #{match_index}] Handshake timeout (+{now - t0:.0f}s since match-found)')
                     break
             elif ack_state == 'thunder_sharma_sent':
                 if (consecutive_resets >= 3 and (now - t0 >= 20.0)) or (now - last_activity > MATCH_IDLE_TIMEOUT):
@@ -5599,6 +5771,18 @@ async def _handle_team_invite(hex_data, pl, uid_str, current_account_data, curre
                             ts['team_code'] = _tc
                     if not _had_code:
                         print_info(f'[SQUAD] team code acquired from frame: {_tc} (src={_tcsrc})')
+                if _tc or _uids:
+                    # run #15: stamp every server team frame — the reuse
+                    # path verifies against this (a dead team answers the
+                    # leader's rejoin-by-code with silence: runs #13/#14
+                    # reused phantom teams, local 4/4, zero frames, and
+                    # the leader then queued SOLO).
+                    ts['last_server_team_frame'] = time.time()
+                if _uids:
+                    # visibility (run #10): any server team frame carrying
+                    # uids — e.g. the response to a member's join-by-code —
+                    # is evidence of server-side squad membership.
+                    print_info(f'[SQUAD] team frame uids={list(_uids)} code={_tc or "-"} (src={_tcsrc}) frame={hex_data[:40]}')
                 for _u in _uids:
                     await _team_member_join(_u, ts=ts, confirmed=True)
                 if _tc or _uids:
@@ -5925,7 +6109,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
     print_info(f'[MODE] {account_id} -> {MATCH_MODES[_mode]["label"]} (mode={_mode_id} match_mode={_match_mode} cs={_cs_flag}) env={player_env or get_account_launch_profile(account_id).get("env")}')
     reconnects = 0
     if not addrs or ':' not in str(addrs):
-        addrs = '202.81.106.94:39699'
+        addrs = '202.181.78.200:39698'
     ip, port = addrs.split(':')
     play_matches: List[asyncio.Task] = []
     no_response_count = 0
@@ -6002,6 +6186,11 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         n = len(ts['peers'])
                         is_leader = ts['leader_uid'] == uid_str
                     if is_leader and n >= TEAM_BOTS:
+                        # diagnostic only — run #8 proved gating the
+                        # PRE-formation wait on member_count deadlocks
+                        # (members join only AFTER Forming team).
+                        _mc = await _team_member_count(ts=ts)
+                        print_info(f'[SQUAD] squad online — pre-formation member_count={_mc}/{TEAM_SIZE} ts={id(ts)}')
                         break
                 elif is_leader and time.time() - wait_log_at >= 15.0:
                     print_info(f'[SQUAD] Waiting for full squad ({n}/{TEAM_BOTS} online) before creating team...')
@@ -6104,10 +6293,55 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                                  game_version=str(client_version or '1.132.21'))
                         _w = _writer_ref['w']
                         if _w and (not _w.is_closing()):
+                            if FRAME_LOG:
+                                print_info(f'[FRAME-OUT {uid_str}] rejoin_by_code team={_persist} len={len(_rjp)} hex={_rjp.hex()[:96]}')
                             _w.write(_rjp)
                             await _w.drain()
                             print_info(f'[SQUAD] leader rejoin-by-code sent '
                                        f'(team {_persist})')
+                            # A rejoin that is a NO-OP (leader already in
+                            # the team) answers with silence — query team
+                            # state (op72 team_fresh): the server replies
+                            # with the roster frame whenever the account is
+                            # inside a team, so a live team verifies even
+                            # when the join itself pushes nothing.
+                            try:
+                                _w.write(team_fresh(int(uid_str),
+                                                    current_key,
+                                                    current_iv,
+                                                    region=account_region))
+                                await _w.drain()
+                            except Exception:
+                                pass
+                            # run #15: a dead/poisoned team silently drops
+                            # the rejoin — runs #13/#14 reused a phantom
+                            # (local 4/4, zero server frames) and the
+                            # leader queued SOLO. Require a server team
+                            # frame within 3s or fall through to fresh form.
+                            _t_reuse = time.time()
+                            _srv_deadline = _t_reuse + 3.0
+                            _srv_seen = False
+                            while time.time() < _srv_deadline:
+                                async with ts['lock']:
+                                    _srv_seen = float(ts.get('last_server_team_frame') or 0.0) >= _t_reuse
+                                if _srv_seen:
+                                    break
+                                await asyncio.sleep(0.1)
+                            if not _srv_seen:
+                                # A rejoin that is a NO-OP (leader already in
+                                # the team) produces no new frame, yet tearing
+                                # the team down then invites the known silent
+                                # drop (members still inside a persisted CS
+                                # team -> 1/4 forever). Keep the team when
+                                # server team frames are still CURRENT; only
+                                # a stale/quiet leader view = phantom.
+                                async with ts['lock']:
+                                    _fs = float(ts.get('last_server_team_frame') or 0.0)
+                                if _fs >= _t_reuse - 15.0:
+                                    print_info('[SQUAD] rejoin silent (already in team) with current server team frame -> keep reuse team')
+                                else:
+                                    print_warning(f'[SQUAD] reuse UNVERIFIED — no server team frame after rejoin (dead/poisoned team) -> fresh form')
+                                    _reuse_team = False
                     except Exception as _rje:
                         print_warning(f'[SQUAD] leader rejoin-by-code failed: {_rje}')
             else:
@@ -6128,36 +6362,80 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                 except Exception:
                     own_id_num = 0
             if not _reuse_team:
-                try:
-                    pkt = create_team(current_key, current_iv, region=account_region, game_version=client_version, mode=_mode_id, match_mode=_match_mode)
-                    # new room -> the official post-create op31 must fire for
-                    # THIS create (ref: sent once per cmd1 reply)
-                    async with ts['lock']:
-                        ts['op31_sent'] = False
-                    if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
-                        _writer_ref['w'].write(pkt)
-                        await _writer_ref['w'].drain()
-                        await _team_member_reset(keep_leader=False, ts=ts)
-                        await _team_member_join(uid_str, ts=ts, confirmed=True)
-                except Exception as e:
-                    print_error(f'[SQUAD] create_team error: {e}')
-                _cw_deadline = time.time() + 1.0
-                await asyncio.sleep(0.15)
-                while time.time() < _cw_deadline:
+                # JXE ref4513-4549: a create that answers with no team
+                # code = rejected (051801, account still in a stale team)
+                # or timed out — leave any stale server team (op7) and
+                # retry; give up only after3 attempts.
+                async with ts['lock']:
+                    ts['fresh_form_epoch'] = int(ts.get('fresh_form_epoch') or 0) + 1
+                _created_ok = False
+                for _cr in range(3):
                     if not _team_active['flag'] or ts.get('epoch') != my_epoch:
                         break
-                    async with ts['lock']:
-                        if ts.get('team_code'):
+                    try:
+                        pkt = create_team(current_key, current_iv, region=account_region, game_version=client_version, mode=_mode_id, match_mode=_match_mode)
+                        # new room -> the official post-create op31 must fire for
+                        # THIS create (ref: sent once per cmd1 reply)
+                        async with ts['lock']:
+                            ts['op31_sent'] = False
+                        if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
+                            if FRAME_LOG:
+                                print_info(f'[FRAME-OUT {uid_str}] create_team len={len(pkt)} hex={pkt.hex()[:96]}')
+                            _writer_ref['w'].write(pkt)
+                            await _writer_ref['w'].drain()
+                            await _team_member_reset(keep_leader=False, ts=ts)
+                            await _team_member_join(uid_str, ts=ts, confirmed=True)
+                    except Exception as e:
+                        print_error(f'[SQUAD] create_team error: {e}')
+                    _cw_deadline = time.time() + 1.0
+                    await asyncio.sleep(0.15)
+                    while time.time() < _cw_deadline:
+                        if not _team_active['flag'] or ts.get('epoch') != my_epoch:
                             break
-                    await asyncio.sleep(0.05)
-                async with ts['lock']:
-                    _tc_now = ts.get('team_code')
-                if _tc_now:
-                    # a FRESH team was created and confirmed — remember it
-                    # as the reusable squad team and reset the escape cap.
+                        async with ts['lock']:
+                            if ts.get('team_code'):
+                                break
+                        await asyncio.sleep(0.05)
                     async with ts['lock']:
-                        ts['persist_team_code'] = _tc_now
-                        ts['reuse_attempts'] = 0
+                        _tc_now = ts.get('team_code')
+                    if _tc_now:
+                        # a FRESH team was created and confirmed — remember it
+                        # as the reusable squad team and reset the escape cap.
+                        async with ts['lock']:
+                            ts['persist_team_code'] = _tc_now
+                            ts['reuse_attempts'] = 0
+                        ts['_fail_sweeps'] = 0
+                        _created_ok = True
+                        break
+                    print_warning(f'[SQUAD] create attempt {_cr + 1}/3 got no team code -> leave stale team & retry')
+                    async with ts['lock']:
+                        ts.pop('team_code', None)
+                        ts['team_code_ready'] = False
+                    try:
+                        if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
+                            _writer_ref['w'].write(leave_team(int(own_id_num or uid_str), current_key, current_iv, region=account_region))
+                            await _writer_ref['w'].drain()
+                    except Exception:
+                        pass
+                    await asyncio.sleep(0.25)
+                if not _created_ok and _team_active['flag'] and ts.get('epoch') == my_epoch:
+                    # all3 creates answered with nothing — rotate to the
+                    # next account as leader and rebuild (JXE ref4549).
+                    # Backoff: pace the rotations (one sweep =4 leaders),
+                    # long cooldown every sweep — NEVER spin creates at
+                    # machine-gun pace (that is its own abuse signal and
+                    # drowns the server's responses; run #40 hit cycle220).
+                    _sweep = int(ts.get('_fail_sweeps') or 0) + 1
+                    ts['_fail_sweeps'] = _sweep
+                    if _sweep % 4 == 0:
+                        print_warning(f'[SQUAD] create-fail sweep {_sweep} -> 60s cooldown')
+                        await asyncio.sleep(60.0)
+                    else:
+                        await asyncio.sleep(6.0)
+                    if _team_active['flag'] and ts.get('epoch') == my_epoch:
+                        await _trigger_squad_restart(
+                            ts, 'create_team failed -> rebuilding team',
+                            rotate_leader=True)
             heartbeat_stop = asyncio.Event()
             ready_ev = asyncio.Event()
             ts['ready_event'] = ready_ev
@@ -6215,6 +6493,8 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                     try:
                         inv = invite_player_in_team(tuid, current_key, current_iv, region=account_region)
                         if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
+                            if FRAME_LOG:
+                                print_info(f'[FRAME-OUT {uid_str}] invite -> {tuid} len={len(inv)} hex={inv.hex()[:80]}')
                             _writer_ref['w'].write(inv)
                             await _writer_ref['w'].drain()
                             sent_any = True
@@ -6336,14 +6616,35 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         if await _get_match_count(int(oid)) > 0:
                             await asyncio.sleep(1.0)
                             continue
+                        # OB56 ready handshake (JXE _sync_reready_and_start):
+                        # clear ready_members, bump ready_seq so every member
+                        # re-sends ready_for_game NOW instead of on its 12s
+                        # cadence, then wait (bounded) for all4 to mark —
+                        # never hard-block (gate-A lesson).
+                        async with ts['members_lock']:
+                            ts.setdefault('ready_members', set()).clear()
+                        async with ts['lock']:
+                            ts['all_ready_event'] = asyncio.Event()
+                            ts['ready_seq'] = int(ts.get('ready_seq', 0) or 0) + 1
                         try:
                             rdy = ready_for_game(int(oid), current_key, current_iv, region=account_region)
                             if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
                                 _writer_ref['w'].write(rdy)
                                 await _writer_ref['w'].drain()
+                                await _team_member_mark_ready(uid_str, ts=ts)
                         except Exception as e:
                             if DEBUG_TEAM_PACKETS:
                                 print_warning(f'[SQUAD] ready err: {e}')
+                        _arev = ts.get('all_ready_event')
+                        if _arev is not None:
+                            try:
+                                await asyncio.wait_for(_arev.wait(), timeout=1.5)
+                            except asyncio.TimeoutError:
+                                pass
+                            async with ts['members_lock']:
+                                _rdy_n = len(ts.get('ready_members', set()))
+                            if _rdy_n < TEAM_SIZE:
+                                print_info(f'[SQUAD] ready handshake {_rdy_n}/{TEAM_SIZE} after 1.5s — continuing (bounded)')
                         await asyncio.sleep(0.15)
                         if await _team_member_count(ts=ts) < TEAM_SIZE:
                             continue
@@ -6363,6 +6664,48 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                         _HOMER_EQUIPPED.add(str(oid))
                             except Exception as _e:
                                 print_warning(f'[EQUIP] {oid} Homer equip error: {_e}')
+                        # Pre-queue gate: run #7 queued at 14:50:44 while
+                        # members' join-by-code was still in flight
+                        # (14:50:44-47) -> server placed the LEADER SOLO.
+                        # Here the team already exists (Forming team ran),
+                        # so waiting on member_count can't deadlock like the
+                        # pre-formation gate did (run #8). Bounded + settle
+                        # like the ref (skilluse SETTLE_AFTER_ALL_JOIN=1.5s).
+                        _q_w0 = time.time()
+                        while True:
+                            _q_mc = await _team_member_count(ts=ts)
+                            if _q_mc >= TEAM_SIZE:
+                                break
+                            if time.time() - _q_w0 > 30.0:
+                                print_warning(f'[SQUAD] queue gate: members {_q_mc}/{TEAM_SIZE} after30s — queueing anyway')
+                                break
+                            await asyncio.sleep(0.5)
+                        # Server-confirmed membership gate (JXE): a local 4/4
+                        # built from invite-frame parses can be fiction — run
+                        # #9 queued at local 4/4 and the server placed the
+                        # LEADER SOLO. Bounded 10s — queue anyway rather
+                        # than deadlock (gate-A lesson).
+                        _cf_w0 = time.time()
+                        while True:
+                            async with ts['members_lock']:
+                                _cf_n = len(ts.get('confirmed_members', set()))
+                            if _cf_n >= TEAM_SIZE:
+                                break
+                            if time.time() - _cf_w0 > 10.0:
+                                print_warning(f'[SQUAD] confirmed gate: {_cf_n}/{TEAM_SIZE} server-confirmed after 10s — queueing anyway')
+                                break
+                            await asyncio.sleep(0.5)
+                        await asyncio.sleep(1.5)
+                        async with ts['members_lock']:
+                            _cf_f = len(ts.get('confirmed_members', set()))
+                            _rdy_f = len(ts.get('ready_members', set()))
+                        print_info(f'[SQUAD] queue gate: members {await _team_member_count(ts=ts)}/{TEAM_SIZE} '
+                                   f'confirmed {_cf_f}/{TEAM_SIZE} ready {_rdy_f}/{TEAM_SIZE} ts={id(ts)} — start_match_team')
+                        # run #17: op9 restored for CS too — run #16 showed
+                        # cmd03-only loses the team's mode (found gm=1 mm=1
+                        # instead of15/6): the op9 start is what makes the
+                        # server read the team's mode. Run #16's cmd03-only
+                        # gate reverted; create field9 fix is the hypothesis.
                         sm = start_match_team(int(oid), current_key, current_iv, region=account_region, mode=_mode_id, match_mode=_match_mode)
                         if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
                             _writer_ref['w'].write(sm)
@@ -6370,6 +6713,10 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                             if FRAME_LOG:
                                 print_info(f'[FRAME-OUT {uid_str}] start_match_team len={len(sm)} hex={sm.hex()[:160]}')
                             last_start_sent_at = time.time()
+                            # run #18: leader cmd03 REMOVED — Dec15's proven
+                            # squad flow sent op9 ONLY (start_game_battle_royale
+                            # was solo-path-only at br:6426); runs #13-#15
+                            # added cmd03 after op9 and still got solo.
                             now_s = asyncio.get_running_loop().time()
                             if _search_started_at['t'] is None:
                                 _search_started_at['t'] = now_s
@@ -6432,6 +6779,7 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                 return
             my_id = current_account_data.get('account_id', uid_str) if current_account_data else uid_str
             last_ready_sent_at = 0.0
+            last_ready_seq = -1
             # join-by-code state (invite-free squad join, ref skilluse)
             _jc_state = {'t': 0.0, 'n': 0}
             while _team_active['flag'] and ts.get('epoch') == my_epoch:
@@ -6470,8 +6818,27 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                         last_ready_sent_at = 0.0
                         await asyncio.sleep(0.5)
                         continue
-                    if await _team_member_count(ts=ts) < TEAM_SIZE:
+                    _tcnt = await _team_member_count(ts=ts)
+                    if _tcnt < TEAM_SIZE:
                         last_ready_sent_at = 0.0
+                        # Fresh-form escape (JXE ref: members leave stale
+                        # server teams before rejoining): once per fresh-
+                        # form epoch, leave the old team so the join-by-
+                        # code below can actually land instead of being
+                        # silently dropped (member still inside a team).
+                        try:
+                            async with ts['lock']:
+                                _ffe = int(ts.get('fresh_form_epoch') or 0)
+                            if _ffe > 0 and _ffe != int(_jc_state.get('left_epoch') or -1):
+                                if _writer_ref['w'] and not _writer_ref['w'].is_closing():
+                                    _writer_ref['w'].write(leave_team(int(uid_str), current_key, current_iv, region=account_region))
+                                    await _writer_ref['w'].drain()
+                                    _jc_state['left_epoch'] = _ffe
+                                    print_info(f'[SQUAD] {uid_str} leave stale team (fresh-form epoch {_ffe}) before join')
+                                    await asyncio.sleep(0.4)
+                                    continue
+                        except Exception:
+                            pass
                         # Ref-exact slave join (skilluse.py1942-1946): wait
                         # for cmd32 (team_code_ready), then br_join_team_pkt
                         # x3 at 0.8s spacing. NO accept op — the reference
@@ -6503,19 +6870,59 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                 _jc_state['n'] += 1
                                 print_info(f'[SQUAD] {uid_str} join-by-code x3 '
                                           f'(ref attempt {_jc_state["n"]}/6, '
-                                          f'code={_tc_j})')
+                                          f'code={_tc_j}, '
+                                          f'member_count={_tcnt}/{TEAM_SIZE}, '
+                                          f'ts={id(ts)})')
                         except Exception as _ej:
                             print_warning(f'[SQUAD] join-by-code err: {_ej}')
                         await asyncio.sleep(0.25)
                         continue
                     now_m = time.time()
-                    if not ts.get('searching') and last_ready_sent_at == 0.0 or now_m - last_ready_sent_at >= 12.0:
+                    # OB56 ready handshake: re-send the MOMENT the leader
+                    # bumps ready_seq (JXE member watcher), not only on the
+                    # 12s cadence — the leader's start_match_team follows
+                    # within ~1.5s of the bump.
+                    _cur_rseq = int(ts.get('ready_seq', 0) or 0)
+                    # run #13: members also enroll into matchmaking with the
+                    # official cmd03 StartMatch (leader bump = queue start;
+                    # refresh while the shared state is searching) — the
+                    # solo path uses cmd03 but squad members never sent any
+                    # search packet, so the matchmaker never saw them.
+                    # pristine -1->0 = genuine first send (no bump yet);
+                    # -1->N with N>0 means the leader bumped BEFORE our
+                    # first fire — that IS a bump (run #13 missed it and
+                    # members never sent cmd03: only one "[BR] search
+                    # sent" in the whole log).
+                    _is_rseq_bump = (_cur_rseq != last_ready_seq) and not (int(last_ready_seq) < 0 and int(_cur_rseq) == 0)
+                    if (not ts.get('searching') and last_ready_sent_at == 0.0) \
+                            or now_m - last_ready_sent_at >= 12.0 \
+                            or _cur_rseq != last_ready_seq:
                         if _writer_ref['w'] and (not _writer_ref['w'].is_closing()):
                             try:
                                 rdy = ready_for_game(int(my_id), current_key, current_iv, region=account_region)
                                 _writer_ref['w'].write(rdy)
                                 await _writer_ref['w'].drain()
+                                _was_first = (last_ready_sent_at == 0.0)
                                 last_ready_sent_at = now_m
+                                last_ready_seq = _cur_rseq
+                                if _was_first or _is_rseq_bump:
+                                    print_info(f'[SQUAD] member ready sent uid={my_id} rseq={_cur_rseq} first={_was_first} bump={_is_rseq_bump}')
+                                if _is_rseq_bump or ts.get('searching'):
+                                    # run #18: members send op9 start themselves
+                                    # (SG hypothesis: the matchmaker enrolls
+                                    # per-op9-sender — BD auto-attached the
+                                    # leader's team, SG never pushed founds to
+                                    # members in runs #10-#17). Replaces the
+                                    # run #13 cmd03 (refuted: solo anyway).
+                                    try:
+                                        _sm_m = start_match_team(int(my_id), current_key, current_iv, region=account_region, mode=_mode_id, match_mode=_match_mode)
+                                        _writer_ref['w'].write(_sm_m)
+                                        await _writer_ref['w'].drain()
+                                        print_info(f'[SQUAD] member start sent uid={my_id} mode={_mode_id}/{_match_mode}')
+                                    except Exception as _e1:
+                                        if DEBUG_TEAM_PACKETS:
+                                            print_warning(f'[SQUAD] member search-pkt err: {_e1}')
+                                await _team_member_mark_ready(uid_str, ts=ts)
                                 if ts.get('searching') and ts.get('search_started_at'):
                                     _search_started_at['t'] = ts.get('search_started_at')
                                 try:
@@ -6674,7 +7081,12 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                     _FUNC_WRITERS[uid_str] = writer   # GS gateway handshake channel
                     ts.setdefault('known_uids', set()).add(uid_str)
                     if len(ts['known_uids']) >= TEAM_BOTS:
-                        ts['fixed_leader'] = min(ts['known_uids'])
+                        # Lock the leader once — do NOT re-lock to min on
+                        # every reconnect (the flow re-logins the squad
+                        # ~every65s, which wiped leader rotations and
+                        # pinned creation to the same muted account).
+                        if not ts.get('fixed_leader'):
+                            ts['fixed_leader'] = min(ts['known_uids'])
                         ts['leader_uid'] = ts['fixed_leader']
                     elif ts.get('fixed_leader'):
                         ts['leader_uid'] = ts['fixed_leader']
@@ -6828,6 +7240,57 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                     no_response_count = 0
                     if FRAME_LOG:
                         print_info(f'[FRAME-IN {uid_str}] len={pl} hex={hex_data}')
+                    # run#21 SG found-push fallback — evaluated on EVERY
+                    # frame (heartbeats included). The match room already
+                    # contains every squad member (found-frame f18×4 = all4
+                    # uids+names), but the gateway delivers the found push
+                    # ONLY to the leader's connection (runs #10-#22: members
+                    # get6-12B heartbeats; Dec15-BD pushed all4 with the
+                    # same packets). After a5s grace (an own push still
+                    # wins — it would arrive as0300/≥150 and skip this
+                    # branch), synthesize the leader's published room as a
+                    # local found-frame and let the EXACT same0300 pipeline
+                    # (parse → consensus → CS-JOIN → play_game → pb8006)
+                    # process it. Latch = one adoption per team epoch.
+                    if ((pl < 150 or not hex_data.startswith('0300'))
+                            and TEAM_MODE and SQUAD_ROOM_CONSENSUS
+                            and str(ts.get('leader_uid') or '') != str(uid_str)
+                            and _ADOPTED_ROOM.get(uid_str) != int(ts.get('epoch', 0))):
+                        async with ts['lock']:
+                            _cand2 = (ts.get('match_rooms') or {}).get(str(ts.get('leader_uid') or ''))
+                        _age2 = time.time() - float((_cand2 or {}).get('at') or 0)
+                        # window15s: default4s freshness < the5s own-push
+                        # grace made the pair unsatisfiable (run#21 never
+                        # fired); latest leader publish still wins.
+                        if _leader_room_fresh(_cand2, window=15.0) and _age2 >= 5.0:
+                            _code = str(_cand2.get('match_code') or '')
+                            _payload = {
+                                # own account id — NOT the leader's (the
+                                # room's f18 entry for THIS member uses it)
+                                '1': str(account_id or uid_str),
+                                '42': _code,
+                                '5': {
+                                    '1': int(_cand2.get('block_val') or 0),
+                                    '2': str(_cand2.get('server_ip_port') or ''),
+                                    '3': str(_cand2.get('udp_key') or ''),
+                                    '4': str(_cand2.get('token') or ''),
+                                    '6': int(_cand2.get('cs_map') or 1),
+                                    '7': int(_cand2.get('cs_gm') or 15),
+                                    '8': int(_cand2.get('cs_mm') or 6),
+                                    '42': _code,
+                                },
+                                # pad so pl≥150 (the found-branch threshold)
+                                '9': 'x' * 160,
+                            }
+                            _cand_hex = '0300000000' + create_proto(_payload).hex()
+                            if len(_cand_hex) // 2 < 150:
+                                continue  # retry next frame, latch unset
+                            _ADOPTED_ROOM[uid_str] = int(ts.get('epoch', 0))
+                            hex_data = _cand_hex
+                            pl = len(hex_data) // 2
+                            print_success(f'[SQUAD] {uid_str} ADOPTS leader room {_code} '
+                                          f'(no own push; +{_age2:.1f}s) -> local found-frame '
+                                          f'gm={_payload["5"]["7"]} mm={_payload["5"]["8"]}')
                     if DEBUG_TEAM_PACKETS and (not hex_data.startswith('0300')) and (not hex_data.startswith('0600')):
                         print_info(f'[RAW-IN {uid_str}] len={pl} prefix={hex_data[:24]}')
                     if hex_data.startswith('0600') and pl > 20:
@@ -6912,6 +7375,12 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                             'match_code': str(match_code), 'udp_key': str(udp_key),
                                             'token': token, 'server_ip_port': str(server_ip_port),
                                             'block_val': block_val, 'at': time.time(),
+                                            # run#21: mode/map travel with the
+                                            # publish so push-less members can
+                                            # build their own CS-JOIN packets
+                                            'cs_gm': cs_gm, 'cs_mm': cs_mm,
+                                            'cs_map': cs_map,
+                                            'account_id': match_account_id,
                                         }
                                         ts['match_rooms'] = rooms
                                 else:
@@ -6952,6 +7421,43 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                     elif SQUAD_SHARE_LEADER_ROOM:
                                         print_warning(f'[SQUAD] {uid_str} got no leader room in '
                                                       f'{SQUAD_LEADER_ROOM_WAIT:.0f}s -> joining own room {match_code}')
+                            # run#21 SG found-push fallback: the match room
+                            # lists every squad member (found-frame f18×4 =
+                            # all4 uids + names), but the gateway delivers
+                            # the found push ONLY to the leader's connection
+                            # (runs #10-#20: members' FRAME-IN at found time
+                            # = heartbeats only; Dec15-BD pushed all4 — same
+                            # packets). Adopt the leader's fresh publish
+                            # after a 5s grace (an own push still wins) and
+                            # join through the exact same connect path — the
+                            # ROOM DESYNC branch above already proves the
+                            # leader's token is valid for that room. Runs on
+                            # every heartbeat frame; the latch prevents
+                            # double-connect (locals reset per iteration).
+                            if (not (token and udp_key and match_code and server_ip_port)
+                                    and TEAM_MODE and SQUAD_ROOM_CONSENSUS
+                                    and str(ts.get('leader_uid') or '') != str(uid_str)
+                                    and _ADOPTED_ROOM.get(uid_str) != int(ts.get('epoch', 0))):
+                                async with ts['lock']:
+                                    _cand2 = (ts.get('match_rooms') or {}).get(str(ts.get('leader_uid') or ''))
+                                _age2 = time.time() - float((_cand2 or {}).get('at') or 0)
+                                # window widened to15s for adoption: the
+                                # default4s freshness < the5s own-push grace
+                                # made the two conditions unsatisfiable (run#21
+                                # never fired). Latest publish still wins.
+                                if _leader_room_fresh(_cand2, window=15.0) and _age2 >= 5.0:
+                                    match_code = str(_cand2.get('match_code') or '')
+                                    udp_key = str(_cand2.get('udp_key') or '')
+                                    token = _cand2.get('token')
+                                    server_ip_port = str(_cand2.get('server_ip_port') or '')
+                                    block_val = _cand2.get('block_val') or block_val
+                                    cs_gm = _cand2.get('cs_gm') or cs_gm or 15
+                                    cs_mm = _cand2.get('cs_mm') or cs_mm or 6
+                                    cs_map = _cand2.get('cs_map') or cs_map or 1
+                                    _ADOPTED_ROOM[uid_str] = int(ts.get('epoch', 0))
+                                    print_success(f'[SQUAD] {uid_str} ADOPTS leader room {match_code} '
+                                                  f'(no own push; leader publish +{_age2:.1f}s, '
+                                                  f'gm={cs_gm} mm={cs_mm} map={cs_map})')
                             if token and udp_key and match_code and server_ip_port:
                                 try:
                                     async with ts['lock']:
@@ -7020,6 +7526,41 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                     _sq_wipe = set()
                                 _sq_wipe.add(uid_str)
                                 new_match = asyncio.create_task(play_game(server_ip_port, thunder, sharma, udp_key, match_code, effective, current_search_region, client_version, current_key, current_iv, match_index=match_index, on_match_complete=trigger_post_match_refresh, bot_uid=uid_str, cs_mode=bool(_cs_flag), mode_label=_mode, auth_token=token, squad_uids=sorted(_sq_wipe), team_state=ts))
+                                # pb8006/dispatch signaling session (wire
+                                # spec ffdump_pulled.log) — registers room
+                                # presence + delivers the f1{36} roster (the
+                                # empty-lobby match_spawn blocker). Non-fatal.
+                                try:
+                                    _prev_pb = ts.get('_pb_task')
+                                    if _prev_pb and not _prev_pb.done():
+                                        _prev_pb.cancel()
+                                    _room = match_pb.normalize_room(str(match_code))
+                                    _pb_stop = asyncio.Event()
+                                    def _pb_log(m, lvl='info', _i=print_info, _s=print_success, _w=print_warning):
+                                        if lvl == 'success':
+                                            _s(m)
+                                        elif lvl in ('warning', 'error'):
+                                            _w(m)
+                                        else:
+                                            _i(m)
+                                    _pb_task = asyncio.create_task(
+                                        match_pb.pb_match_session(
+                                            room_full=_room,
+                                            uid=str(effective),
+                                            dev_uuid=match_pb.uuid_for(str(effective)),
+                                            log=_pb_log,
+                                            on_roster=lambda _uids, _ts=ts: (
+                                                _ts.__setitem__('pb_roster', list(_uids)),
+                                                _ts.setdefault('pb_roster_event', asyncio.Event()).set(),
+                                                print_success(f'[PB8006] roster stored {list(_uids)}')),
+                                            stop=_pb_stop,
+                                            label=uid_str,
+                                        ))
+                                    ts['_pb_task'] = _pb_task
+                                    ts['_pb_stop'] = _pb_stop
+                                    print_info(f'[PB8006] session started room=…{_room[-24:]}')
+                                except Exception as _pbe:
+                                    print_warning(f'[PB8006] start error: {_pbe}')
                                 register_match_task(uid_str, new_match)
                                 if current_account_data and current_account_data.get('auth_uid'):
                                     register_match_task(str(current_account_data['auth_uid']), new_match)
@@ -7353,12 +7894,21 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         # MajorLogin without it. Cached-token logins never ban (0/6).
         # Break-glass override: HAZU_FORCE_LOGIN=1.
         nle_ok = False
-        try:
-            nle_ok = bool(await asyncio.wait_for(
-                network_log_event(uid, su, at, region=region_hint, force=True),
-                timeout=10.0))
-        except Exception:
-            nle_ok = False
+        # transient NLE failures (ggblueshark resets happen ~1-in-4 live)
+        # must not starve the login: retry3x with a short backoff before
+        # withholding — the ban vector is MajorLogin WITHOUT telemetry,
+        # not a slow upload.
+        for _nle_try in range(3):
+            try:
+                nle_ok = bool(await asyncio.wait_for(
+                    network_log_event(uid, su, at, region=region_hint, force=True),
+                    timeout=10.0))
+            except Exception:
+                nle_ok = False
+            if nle_ok:
+                break
+            if _nle_try < 2:
+                await asyncio.sleep(3)
         if (not nle_ok) and (os.environ.get('HAZU_FORCE_LOGIN') != '1'):
             LAST_LOGIN_ERROR = (
                 'pre-login telemetry (NLE) failed - MajorLogin withheld to '
@@ -7476,7 +8026,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
             print_warning(f'[EQUIP] login-window equip error: {_ewe}')
         bot_state.register_account(uid=acc_id, nickname=nick, region=region, level=level, exp=exp, likes=likes, token=mresp.token, auth_uid=str(uid))
         print_success(f'[OK] {acc_id} | {nick} | Lvl{level} | BATTLE ROYALE')
-        ad = {'account_id': mresp.account_id or _fb_id, 'nickname': nick, 'region': region, 'level': level, 'exp': exp, 'likes': likes, 'open_id': oid, 'access_token': at, 'platform': str(pf), 'token': mresp.token, 'server_time': mresp.server_time, 'aes_ak': mresp.aes_ak, 'iv_i': mresp.iv_i, 'functional_addrs': ((rp.functional_addrs if rp else None) or get_proto_field(dd, 14) or '202.81.106.94:39699'), 'informational_addrs': ((rp.informational_addrs if rp else None) or get_proto_field(dd, 32) or '202.81.106.13:39801'), 'release_version': rel, 'client_version': cv, 'server_url': eff_srv_url, 'login_host': str(su), 'login_payload_data': lpd_gl or lpd, 'auth_type': 'guest', 'auth_uid': uid, 'auth_password': password}
+        ad = {'account_id': mresp.account_id or _fb_id, 'nickname': nick, 'region': region, 'level': level, 'exp': exp, 'likes': likes, 'open_id': oid, 'access_token': at, 'platform': str(pf), 'token': mresp.token, 'server_time': mresp.server_time, 'aes_ak': mresp.aes_ak, 'iv_i': mresp.iv_i, 'functional_addrs': ((rp.functional_addrs if rp else None) or get_proto_field(dd, 14) or '202.181.78.200:39698'), 'informational_addrs': ((rp.informational_addrs if rp else None) or get_proto_field(dd, 32) or '202.81.106.13:39801'), 'release_version': rel, 'client_version': cv, 'server_url': eff_srv_url, 'login_host': str(su), 'login_payload_data': lpd_gl or lpd, 'auth_type': 'guest', 'auth_uid': uid, 'auth_password': password}
         _register_credentials(ad)
         cache_set(uid, ad)
         # register the live session for the data-upload worker + fire an
@@ -7538,12 +8088,17 @@ async def process_account_token(access_token):
         # Break-glass override: HAZU_FORCE_LOGIN=1.
         uid = str(oid)
         nle_ok = False
-        try:
-            nle_ok = bool(await asyncio.wait_for(
-                network_log_event(uid, su, access_token, force=True),
-                timeout=10.0))
-        except Exception:
-            nle_ok = False
+        for _nle_try in range(3):
+            try:
+                nle_ok = bool(await asyncio.wait_for(
+                    network_log_event(uid, su, access_token, force=True),
+                    timeout=10.0))
+            except Exception:
+                nle_ok = False
+            if nle_ok:
+                break
+            if _nle_try < 2:
+                await asyncio.sleep(3)
         if (not nle_ok) and (os.environ.get('HAZU_FORCE_LOGIN') != '1'):
             LAST_LOGIN_ERROR = (
                 'pre-login telemetry (NLE) failed - MajorLogin withheld to '
@@ -7720,6 +8275,7 @@ async def account_loop_guest(uid, password, region_override=None, clan_override=
     if mode or player_env:
         set_account_launch_profile(uid, mode=mode or DEFAULT_MODE, player_env=player_env or DEFAULT_ENV)
     _fast_ends = []
+    _login_fails = 0
     while True:
         try:
             print_info(f'[LOGIN] Guest {uid}...')
@@ -7738,13 +8294,16 @@ async def account_loop_guest(uid, password, region_override=None, clan_override=
                     pass
                 break
             if not ad:
-                print_error(f'Login failed {uid} ({LAST_LOGIN_ERROR or "no-detail"}), retry 2s')
+                _login_fails += 1
+                _sl = min(2 + _login_fails * 3, 20)
+                print_error(f'Login failed {uid} ({LAST_LOGIN_ERROR or "no-detail"}), retry {_sl}s (fail #{_login_fails})')
                 try:
                     bot_state.update_status(str(uid), 'ERROR')
                 except Exception:
                     pass
-                await asyncio.sleep(2)
+                await asyncio.sleep(_sl)
                 continue
+            _login_fails = 0
             if region_override and not ad.get('region'):
                 # server-reported region wins (an IND-locked account must
                 # not be forced onto the launch region — the gateway

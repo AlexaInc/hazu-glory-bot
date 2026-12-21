@@ -244,7 +244,7 @@ class TestWireReleaseVersionPins(unittest.TestCase):
     def test_engine_send_getlogin_pinned(self):
         import thunderFF_pb2 as T
         m = T.GetLoginDataRes()
-        m.functional_addrs = "202.81.106.94:39699"
+        m.functional_addrs = "202.181.78.200:39698"
 
         class _FakeSyncResp:
             def __init__(self, status, content):
