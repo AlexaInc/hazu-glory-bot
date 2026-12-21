@@ -81,6 +81,21 @@ class _RecordingSession:
         raise AssertionError("unexpected offline GET: %s" % url)
 
 
+class _RecordingRequestsSession:
+    """Sync requests.Session stand-in for join_clan's transport."""
+
+    def __init__(self, post_resp=None):
+        self.calls = []
+        self.post_resp = post_resp
+
+    def post(self, url, headers=None, data=None, **kw):
+        self.calls.append({"url": url, "headers": dict(headers or {}),
+                           "data": data})
+        if self.post_resp is None:
+            raise AssertionError("unexpected offline POST: %s" % url)
+        return self.post_resp
+
+
 class _FakeAsyncResp:
     def __init__(self, status=200, content=b"", text=""):
         self.status_code = status
@@ -279,14 +294,18 @@ class TestWireReleaseVersionPins(unittest.TestCase):
         self.assertEqual(h.get("releaseversion"), "OB56")
 
     def test_engine_join_clan_pinned(self):
-        fake = _RecordingAsyncClient(post_resp=_FakeAsyncResp(200, b"ok"))
-        self._save(E, "client")
-        E.client = fake
+        fake = _RecordingRequestsSession(post_resp=_FakeAsyncResp(200, b"ok"))
+        self._save(E, "_GETLOGIN_SESSION")
+        E._GETLOGIN_SESSION = fake
         ok, err = asyncio.run(E.join_clan("jwt-token", "12345", region_hint="BD",
                                           server_url="https://clientbp.ppmainecoonghj.com"))
         self.assertTrue(ok, err)
         h = fake.calls[0]["headers"]
         self.assertEqual(h.get("ReleaseVersion"), "OB56")
+        # mint-SV session coherence: the signature header must be present
+        # (401 "signature is invalid" without the MajorLogin-issued SV).
+        self.assertIn("X-GA-SV", h)
+        self.assertTrue(str(h.get("Authorization", "")).startswith("Bearer "))
 
     def test_engine_gen_majreg_pinned_and_fields(self):
         saved_post = E.requests.post

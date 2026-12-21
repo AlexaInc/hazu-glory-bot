@@ -4121,7 +4121,11 @@ async def fetch_clan_info_live(clan_id: str, region: str = "BD", force: bool = F
                         "Authorization": f"Bearer {tok}",
                         "Content-Type": "application/x-www-form-urlencoded",
                         "X-GA": "v1 1",
-                        "X-GA-SV": str(srv_t if srv_t > 0 else int(now)),
+                        # Mint-SV coherence (same rule as join_clan /
+                        # send_getlogin): prefer the exact SV the JWT was
+                        # issued under; stored server_time is only fallback.
+                        "X-GA-SV": str(getattr(br_engine, '_MAJORLOGIN_SV', {}).get(str(tok))
+                                       or (srv_t if srv_t > 0 else int(now))),
                         "ReleaseVersion": WIRE_RELEASE_VERSION,
                         "X-Unity-Version": "2022.3.47f1",
                         "Host": base_url.replace("https://", "").replace("http://", "").split("/")[0],

@@ -293,6 +293,10 @@ async def gs_send_frame(bot_uid, msg_id, key, iv, region):
 USER_GAME_UID = ''
 CLAN_ID = ''
 AUTO_JOIN_CLAN = False
+# Response markers that mean "already in / already requested" (parity
+# with the reference engine's _CLAN_ALREADY_MARKERS).
+_CLAN_ALREADY_MARKERS = ('SAME_CLAN_REQUEST', 'ALREADY_IN', 'ALREADY_JOINED',
+                         'ALREADY_IN_CLAN', 'CLAN_ALREADY_JOINED')
 TEAM_PEER_WAIT_TIMEOUT = 10.0
 TEAM_CREATE_WAIT = 0.2
 TEAM_INVITE_CYCLE_WAIT = 0.2
@@ -5534,7 +5538,11 @@ def _normalize_server_url(url, region=''):
 
 def _create_clan_payload(clan_id):
     try:
-        raw = encode_varint(8) + encode_varint(int(clan_id))
+        # reqClan shape per the reference engine's _create_clan_payload:
+        # pb {1: clan_id, 2: 1} (tag8 = field1 varint, tag16 = field2
+        # varint = garena flag, mirrors GuildReq.garena=1).
+        raw = (encode_varint(8) + encode_varint(int(clan_id))
+               + encode_varint(16) + encode_varint(1))
         return AES.new(AES_KEY, AES.MODE_CBC, AES_IV).encrypt(pad(raw, AES.block_size))
     except Exception:
         return None
@@ -5548,13 +5556,33 @@ async def join_clan(jwt_token, clan_id, region_hint=None, server_url=None):
             return (False, 'payload build failed')
         # clientbp routes by ReleaseVersion; wire = OB56 (section 33).
         # The old OB56-401/OB55-live split was a stale-key artifact.
-        hdrs = {'Expect': '100-continue', 'Authorization': f'Bearer {jwt_token}', 'X-Unity-Version': '2022.3.47f1', 'X-GA': 'v1 1', 'ReleaseVersion': WIRE_RELEASE_VERSION, 'Content-Type': 'application/octet-stream', 'User-Agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)', 'Host': base_url.replace('https://', '').split('/')[0], 'Connection': 'Keep-Alive', 'Accept-Encoding': 'gzip'}
-        r = await client.post(base_url.rstrip('/') + '/RequestJoinClan', headers=hdrs, content=payload, timeout=15.0)
-        print_info(f'[CLAN] Join status: {r.status_code} | Region: {region} | Host: {base_url}')
+        # X-GA-SV MUST be the exact SV this JWT was minted under during
+        # MajorLogin (_MAJORLOGIN_SV) — a fresh/foreign SV is answered
+        # 401 "signature is invalid" (probed live2026-12-21: urllib,
+        # httpx AND requests all401'd with stale SV; only the mint SV
+        # is accepted — same session-coherence rule as send_getlogin).
+        _sv = _MAJORLOGIN_SV.get(str(jwt_token)) or str(int(time.time()))
+        hdrs = {'User-Agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)',
+                'Accept': '*/*', 'Accept-Encoding': 'deflate, gzip',
+                'X-GA-SV': _sv, 'Authorization': f'Bearer {jwt_token}',
+                'X-GA': 'v1 1', 'ReleaseVersion': WIRE_RELEASE_VERSION,
+                'Content-Type': 'application/octet-stream',
+                'X-Unity-Version': '2022.3.47f1'}
+
+        def _do_join():
+            # python-requests transport (same stack as the proven
+            # creation chain and send_getlogin — httpx was the delta
+            # that kept clientbp answering401).
+            return _get_getlogin_session().post(
+                base_url.rstrip('/') + '/RequestJoinClan',
+                headers=hdrs, data=payload, verify=False, timeout=15.0)
+        r = await asyncio.to_thread(_do_join)
+        _body = (getattr(r, 'text', '') or '').strip()
+        print_info(f'[CLAN] Join status: {r.status_code} | Region: {region} | Host: {base_url} | {_body[:80]}')
         if r.status_code == 200:
             print_success(f'[CLAN] Join request sent for clan {clan_id}')
             return (True, '')
-        return (False, r.text.strip()[:120])
+        return (False, _body[:120])
     except Exception as e:
         print_error(f'[CLAN] Join error: {e}')
         return (False, str(e))
@@ -8189,13 +8217,17 @@ async def run_account_worker(ad, label, group_id=None, clan_id=None):
                 print_info(f'[CLAN] {_auid} already in clan (saved) - skip')
             else:
                 _okj = False
-                for _ct in range(2):
+                # Retries span the login-token settle window (the old
+                # 1s/15s pair both landed pre-settle -> chronic401 and
+                # nobody ever joined the guild).4 attempts /91s total.
+                for _ct in range(4):
                     try:
-                        await asyncio.sleep(1.0 if _ct == 0 else 15.0)
+                        await asyncio.sleep((1.0, 15.0, 30.0, 45.0)[_ct])
                         _okj, _errj = await join_clan(ad['token'], _target_clan, region_hint=reg, server_url=ad.get('server_url'))
                         if _okj:
                             break
-                        if 'ALREADY_IN' in str(_errj).upper():
+                        _eu = str(_errj or '').upper()
+                        if any(_m in _eu for _m in _CLAN_ALREADY_MARKERS) or 'ALREADY' in _eu:
                             print_info(f'[CLAN] {_auid} already in a clan - done')
                             _okj = True
                             break
