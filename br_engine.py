@@ -6647,7 +6647,15 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                 print_info(f'[SQUAD] ready handshake {_rdy_n}/{TEAM_SIZE} after 1.5s — continuing (bounded)')
                         await asyncio.sleep(0.15)
                         if await _team_member_count(ts=ts) < TEAM_SIZE:
-                            continue
+                            # Solo-queue fallback: formation has failed a
+                            # full leader-rotation sweep (create_team
+                            # silently dropped server-side) — play matches
+                            # anyway instead of blocking the run forever.
+                            # The bounded queue gates below still apply.
+                            if int(ts.get('_fail_sweeps') or 0) >= 4:
+                                print_warning(f'[SQUAD] formation dead (sweep={ts.get("_fail_sweeps")}) — leader solo-queue fallback')
+                            else:
+                                continue
                         if _cs_flag and current_account_data and str(oid) not in _HOMER_EQUIPPED:
                             # CS requires the Homer character + active skill
                             # (5506) equipped BEFORE the match entry — grant
@@ -6875,6 +6883,23 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                                           f'ts={id(ts)})')
                         except Exception as _ej:
                             print_warning(f'[SQUAD] join-by-code err: {_ej}')
+                        # Solo-queue fallback: formation is dead (leader
+                        # create sweeps failing) — enroll this account
+                        # solo with op9 so it actually PLAYS matches instead
+                        # of looping join-by-code forever. The match-count
+                        # gate above stops re-queue while a match runs, so
+                        # this becomes a self-sustaining play loop.
+                        if int(ts.get('_fail_sweeps') or 0) >= 4:
+                            try:
+                                _sm_m = start_match_team(int(my_id), current_key, current_iv, region=account_region, mode=_mode_id, match_mode=_match_mode)
+                                if _writer_ref['w'] and not _writer_ref['w'].is_closing():
+                                    _writer_ref['w'].write(_sm_m)
+                                    await _writer_ref['w'].drain()
+                                    print_info(f'[SQUAD] {uid_str} solo-queue fallback (op9, formation dead)')
+                            except Exception as _smx:
+                                print_warning(f'[SQUAD] {uid_str} solo-queue err: {_smx}')
+                            await asyncio.sleep(5.0)
+                            continue
                         await asyncio.sleep(0.25)
                         continue
                     now_m = time.time()
