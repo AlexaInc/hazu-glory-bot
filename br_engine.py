@@ -5531,8 +5531,12 @@ def _get_region_url(region):
 
 def _normalize_server_url(url, region=''):
     u = str(url or '').strip().rstrip('/')
-    # SG-only policy: only the Global clientbp host is ever accepted.
-    if u and 'ppmainecoonghj.com' in u:
+    # JWT cluster host is BINDING: the wrong host answers HTTP401
+    # "signature is invalid" (live-proven2026-12-21 — IND tokens on
+    # ppmainecoonghj401, same token on freefireind.in200-class). Keep
+    # whatever the server returned (mresp.url) as-is; default only
+    # when missing.
+    if u.startswith('http://') or u.startswith('https://'):
         return u
     return _get_region_url(region)
 
@@ -5551,6 +5555,18 @@ async def join_clan(jwt_token, clan_id, region_hint=None, server_url=None):
     try:
         region = 'SG'  # SG-only policy: hint/jwt region ignored
         base_url = _normalize_server_url(server_url or _get_region_url(region), region)
+        # Authoritative host from the JWT lock_region claim: stale cache
+        # entries still carry the old forced ppmainecoonghj, but an IND
+        # token only validates on the IND cluster host (401 signature
+        # is invalid anywhere else).
+        try:
+            _p = str(jwt_token).split('.')[1]
+            _cl = json.loads(base64.urlsafe_b64decode(
+                _p + '=' * (-len(_p) % 4)))
+            if str(_cl.get('lock_region') or '').upper() == 'IND':
+                base_url = 'https://clientbp.freefireind.in'
+        except Exception:
+            pass
         payload = _create_clan_payload(clan_id)
         if not payload:
             return (False, 'payload build failed')

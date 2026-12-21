@@ -1553,10 +1553,13 @@ class AccountGenerator:
 
                 if not server_url_raw:
                     continue
+                #2026-12-21: STOP overwriting the cluster hint. The JWT
+                # is host-bound — forcing ppmainecoonghj on an IND-hinted
+                # account made every clientbp call answer401 "signature
+                # is invalid". Keep the server-returned host as-is.
                 if "ppmainecoonghj.com" not in str(server_url_raw):
-                    # SG-only policy: any other host (e.g. an IND cluster
-                    # hint from the server) resolves to the Global clientbp.
-                    server_url_raw = "https://clientbp.ppmainecoonghj.com"
+                    if callback:
+                        callback(f"[INFO] cluster hint from server: {server_url_raw}")
 
                 # The login JWT is authoritative: it carries the game account
                 # id and the region the server noted the account into.

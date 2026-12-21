@@ -270,9 +270,10 @@ def _default_client_url(region: str = DEFAULT_REGION) -> str:
 
 def _normalize_server_url(url: Optional[str], region: str = "SG") -> str:
     u = str(url or "").strip().rstrip("/")
-    # SG-only policy: only the Global clientbp host is ever accepted; any
-    # other value (IND/NA host, empty) resolves to the SG endpoint.
-    if u and "ppmainecoonghj.com" in u:
+    # JWT cluster host is BINDING (wrong host -> HTTP401 "signature is
+    # invalid", live-proven2026-12-21). Preserve any server-returned
+    # host; default only when missing.
+    if u.startswith("http://") or u.startswith("https://"):
         return u
     return _default_client_url("SG")
 
