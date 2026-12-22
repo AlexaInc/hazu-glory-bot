@@ -8000,8 +8000,13 @@ async def refresh_account_profile(ad_or_uid):
 async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=False):
     global LAST_LOGIN_ERROR
     _ff = force_fresh or (str(uid) in _FORCE_FRESH_UIDS)
-    if str(uid) in _FORCE_FRESH_UIDS:
-        _FORCE_FRESH_UIDS.discard(str(uid))   # one-shot: one MajorLogin per run
+    if _ff:
+        # Keep the mark ARMED until this attempt SUCCEEDS (the discard
+        # happens right before `return ad`). Discarding up-front made any
+        # failed fresh chain (NLE guard / proxy error) fall back to the
+        # stale record cache on retry — old jwt + old gateway addrs ->
+        # the gateway RST loop (run#5 live 14:06). Retries stay spaced by
+        # the login backoffs (JXE's own major_login retries=3 likewise).
         cache_invalidate(uid)
     cached = None if _ff else cache_get(uid)
     if cached and cached.get('token') and cached.get('access_token'):
@@ -8204,6 +8209,8 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
                 region=str(region or region_hint or '').upper(), force=True))
         except Exception:
             pass
+        if _ff:
+            _FORCE_FRESH_UIDS.discard(str(uid))   # fresh chain succeeded -> one-shot complete
         return ad
     except Exception as e:
         print_error(f'process_account_uid_pass: {e}')
