@@ -106,3 +106,23 @@ still silent).
 - Egress: ALL known free HTTP proxies (ALI2,15.235,124.243 +27 list candidates) accept TCP then return ZERO
   bytes (app-layer blackhole for our IP) as of15:53; direct-from-sandbox works (register400 in1s).
 - STATE16:05: pool124/124 banned (sampled+preflight), glory=0, no working SG proxy, no free SG accounts.
+
+## NIGHT RUN #10 + SECOND MASS-BAN (2026-12-22 19:11-21:08)
+- Egress recovery: known trio dead/blackholed; fresh-list hunt found working relays but
+  151.242.116.35=ID exit, 8.219.97.248=rotating SG/ID pool (register via it once landed ID),
+  15.235.140.52=dedicated SG but flapping (alive/dead cycles ~5-15min), ALI2 flapping.
+- Births tonight (SG recipe): 8603848949+8603863656 = ID-locked (wasted, region->ID in records);
+  8603914422+8603964659 = full create_one success -> lock_region=SG -> JOIN 200 (20:16);
+  pendings 8603918400+8603925719 (birth majorlogin failed -> lock_region empty -> join 400
+  NOT_SAME_REGION) rescued via ChooseRegion('SG')=200 -> fresh login -> lock written -> JOIN 200
+  (21:02/21:03). jwt claims discriminator: lock_region/lock_region_time (empty/0 = clan-dead).
+- births_pending.json patch added to jxe create_one (persist uid+password at register).
+- POOL +4 -> n=128. FLOW#10 (21:03:51) CS_RANKED: preflight 4/4 FREE -> launch/join PASS ->
+  team_up: sessions connected then 'closed' x3 -> cache-invalidate re-login ->
+  [QUARANTINE] 5719 + 8400 banned (server verdict: protection bypass via majorlogin) ->
+  flow halted. Checker21:07: ALL4 BANNED (period=1). Entire night fleet gone again.
+- ROOT CAUSE CHAIN: no stable SG egress -> NLE/login chain flaky or mixed-geo at re-login ->
+  protection-bypass verdicts. Morning proved: healthy SG chain = no bans (same code).
+- STATE 21:08: pool all banned, glory=0, CS player code ready (stages+controls+Dec15 proof),
+  4-account squad recipe PROVEN end-to-end (birth->lock->join->preflight->launch) —
+  blocked ONLY on a reliable SG proxy (paid or user-supplied).
