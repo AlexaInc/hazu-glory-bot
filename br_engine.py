@@ -2057,6 +2057,37 @@ async def get_payload(access_token, open_id, platform, version, lang_code='en', 
     # br_engine-only builder (_build_real_login_fields) disagreed with
     # registration on all of those — a second device identity for one
     # account, which the server cross-checks against MajorRegister FIELD_22.
+    # JXE-BORN ACCOUNTS (2026-12-19): the SG guild members were registered
+    # by jxe_sg/guest_generator.py — hazu's builder answers
+    # BR_USING_VERSION_NOT_ALLOW for them even with the accepted
+    # (version, code) pair, so route their MajorLogin through the JXE
+    # builder + the JXE device store (the registration identity).
+    jdev = None
+    try:
+        with open('/home/user/jxe_sg/devices.json', 'r', encoding='utf-8') as _jf:
+            jdev = json.load(_jf).get(str(uid_hint or ''))
+    except Exception:
+        jdev = None
+    if isinstance(jdev, dict) and jdev.get('unique_device_id'):
+        try:
+            global _JXE_GG_MOD
+            if _JXE_GG_MOD is None:
+                import importlib.util as _ilu
+                _spec = _ilu.spec_from_file_location('_jxe_gg_mod', '/home/user/jxe_sg/guest_generator.py')
+                _JXE_GG_MOD = _ilu.module_from_spec(_spec)
+                _spec.loader.exec_module(_JXE_GG_MOD)
+            # version = JXE Config.GAME_VERSION (NOT the live vercfg
+            # remote_version): that pair (1.135.3 / 2019121489) is what the
+            # account was registered with and what loginbp accepted live
+            # at12:01 today.
+            return _JXE_GG_MOD.build_login_and_data_payloads(
+                access_token, open_id, platform, _JXE_GG_MOD.Config.GAME_VERSION,
+                lang_code, region,
+                device_id=jdev.get('unique_device_id'),
+                device_profile=jdev,
+            )
+        except Exception as _je:
+            print_warning(f'[PAYLOAD] JXE builder failed for {uid_hint}: {_je!r} -> hazu builder')
     from guest_generator import build_login_and_data_payloads
     return build_login_and_data_payloads(
         access_token, open_id, platform, version, lang_code, region,
@@ -2064,6 +2095,8 @@ async def get_payload(access_token, open_id, platform, version, lang_code='en', 
         device_id=(dev or {}).get('unique_device_id'),
         device_profile=dev if isinstance(dev, dict) else None,
     )
+
+_JXE_GG_MOD = None
 
 async def build_majorlogin_payload(open_id, access_token, platform, client_version, dev, region='BD'):
     try:
@@ -2551,7 +2584,31 @@ async def send_majorlogin(data, release_version, server_url, uid=None):
         hdrs['ReleaseVersion'] = WIRE_RELEASE_VERSION
         hdrs['X-GA-SV'] = str(int(time.time()))
         hdrs['Host'] = 'loginbp.ppmainecoonghj.com'
-        r = await client.post(url, headers=hdrs, data=data)
+        # SG-lock geo rule: MajorLogin MUST exit an SG IP — a direct-LK
+        # MajorLogin on an SG account is the protection-bypass BAN vector
+        # (8602266341/8602274571/8602285924). HAZU_LOGIN_PROXY = comma-
+        # separated failover list; if every proxy fails we fail the login
+        # (return None) — NEVER fall back to a direct connection.
+        _proxies = [p.strip() for p in os.environ.get(
+            'HAZU_LOGIN_PROXY',
+            'http://15.235.140.52:3128,http://8.222.175.80:6128').split(',') if p.strip()]
+        r = None
+        _px_err = None
+        for _px in _proxies:
+            try:
+                async with httpx.AsyncClient(proxy=_px, timeout=35.0) as _pc:
+                    r = await _pc.post(url, headers=hdrs, data=data)
+                break
+            except Exception as _pe:
+                _px_err = _pe
+                print_warning(f'[MAJORLOGIN] proxy {_px} failed: {type(_pe).__name__}: {str(_pe)[:90]}')
+                r = None
+        if r is None:
+            LAST_LOGIN_ERROR = ('all login proxies failed: '
+                                + (f'{type(_px_err).__name__}: {str(_px_err)[:90]}'
+                                   if _px_err else 'no proxy configured'))
+            print_error(f'[MAJORLOGIN] {LAST_LOGIN_ERROR}')
+            return None
         if r.status_code != 200:
             reason = ''
             try:

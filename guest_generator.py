@@ -155,8 +155,12 @@ DEVICES = [
 # com.beetalk.sdk.networking.t.c() -> helper.t.A()/z()); the old hardcoded
 # "app 1.134.21" was the hot-update remote_version, a versionName no real
 # client can ever send. Refresh both values when the XAPK is updated.
-OFFICIAL_VERSION_NAME = "1.135.1"
-OFFICIAL_VERSION_CODE = "2019121492"
+# LIVE 2026-12-19: loginbp min-gates older pairs — (1.135.1,2019121492)
+# answers BR_USING_VERSION_NOT_ALLOW; the JXE-stack pair below is the
+# accepted live identity (same-proxy MajorLogin accepted12:01 today, and
+# it is the pair these SG accounts were registered with).
+OFFICIAL_VERSION_NAME = "1.135.3"
+OFFICIAL_VERSION_CODE = "2019121489"
 
 
 def build_register_ua(dev_tuple, lang: str = "bn", region: str = "BD") -> str:
@@ -181,11 +185,11 @@ def build_register_ua(dev_tuple, lang: str = "bn", region: str = "BD") -> str:
             f"app {OFFICIAL_VERSION_NAME} {OFFICIAL_VERSION_CODE};)")
 
 USER_AGENTS = [
-    "GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.135.1 2019121492;)",
-    "GarenaMSDK/4.0.44(Samsung SM-M135F;Android 13;bn;BD;app 1.135.1 2019121492;)",
-    "GarenaMSDK/4.0.44(Realme RMX3630;Android 12;bn;BD;app 1.135.1 2019121492;)",
-    "GarenaMSDK/4.0.44(Vivo V2149;Android 13;en;BD;app 1.135.1 2019121492;)",
-    "GarenaMSDK/4.0.44(OnePlus CPH2411;Android 13;en;BD;app 1.135.1 2019121492;)",
+    "GarenaMSDK/4.0.44(Redmi Note 12 Pro;Android 13;bn;BD;app 1.135.3 2019121489;)",
+    "GarenaMSDK/4.0.44(Samsung SM-M135F;Android 13;bn;BD;app 1.135.3 2019121489;)",
+    "GarenaMSDK/4.0.44(Realme RMX3630;Android 12;bn;BD;app 1.135.3 2019121489;)",
+    "GarenaMSDK/4.0.44(Vivo V2149;Android 13;en;BD;app 1.135.3 2019121489;)",
+    "GarenaMSDK/4.0.44(OnePlus CPH2411;Android 13;en;BD;app 1.135.3 2019121489;)",
 ]
 
 # ============ PLAYER ENVIRONMENT PROFILES (mirrors br_engine.PLAYER_ENVS) ============
@@ -845,9 +849,20 @@ def build_login_and_data_payloads(
         26:  reg_upper,
         29:  auth_field_29,
         83:  "2019121492",
-        99:  "0",
+        99: "0",
         100: plat_str,
     })
+    # field7 must be the INSTALLED package versionName — the OFFICIAL pair
+    # with field83 (OFFICIAL_VERSION_CODE) and the MSDK UA slot5 — NOT the
+    # vercfg remote_version. Live2026-12-1913:01: remote_version flipped to
+    #1.135.6 and MajorLogin answered BR_USING_VERSION_NOT_ALLOW for the
+    # combination field7=1.135.6 + field83=2019121492 + UA "app1.135.1
+    #2019121492": no real client can send that mix (hot-update rv is not a
+    # versionName; see OFFICIAL_VERSION_* above).
+    major_login[7] = OFFICIAL_VERSION_NAME
+    major_login[83] = OFFICIAL_VERSION_CODE
+    get_login_data[7] = OFFICIAL_VERSION_NAME
+    get_login_data[83] = OFFICIAL_VERSION_CODE
     if isinstance(device_profile, dict):
         if device_profile.get("system_software"):
             get_login_data[8] = str(device_profile["system_software"])
