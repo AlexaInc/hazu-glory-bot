@@ -1577,6 +1577,31 @@ async def version_config(region='ID'):
         _VER_CACHE[reg] = (fallback, time.time())
         return fallback
 
+def _login_proxies():
+    # ALI2 first: the SG birth proxy these accounts were created through
+    # (geo-continuity),15.235 as the live-verified fallback.
+    return [p.strip() for p in os.environ.get(
+        'HAZU_LOGIN_PROXY',
+        'http://8.222.175.80:6128,http://15.235.140.52:3128').split(',') if p.strip()]
+
+
+async def _login_chain_post(url, **kwargs):
+    """POST through the SG login-proxy chain (failover, NEVER direct).
+    The whole fresh-login chain (SSO grant, NLE telemetry, MajorLogin)
+    must exit the SAME SG IP: a mixed-geo chain (SSO/NLE from LK +
+    MajorLogin via SG proxy) banned8602390271 within60s live
+    2026-12-1913:55, while JXE's all-one-IP chain never bans."""
+    last = None
+    for _px in _login_proxies():
+        try:
+            async with httpx.AsyncClient(proxy=_px, timeout=35.0, verify=False) as pc:
+                return await pc.post(url, **kwargs)
+        except Exception as e:
+            last = e
+            print_warning(f'[LOGIN-PROXY] {url.split("//")[-1].split("/")[0]} via {_px}: {type(e).__name__}: {str(e)[:70]}')
+    raise last or RuntimeError('no login proxy available')
+
+
 async def get_access_token(uid, password):
     url = 'https://100067.connect.garena.com/oauth/guest/token/grant'
     hdrs = {'Host': '100067.connect.garena.com', 'User-Agent': 'Dalvik/2.1.0 (Linux; U; Android 12; SM-G998B Build/SP1A.210812.016)', 'Content-Type': 'application/x-www-form-urlencoded', 'Accept-Encoding': 'gzip, deflate, br', 'Connection': 'close'}
@@ -1585,7 +1610,7 @@ async def get_access_token(uid, password):
     _BAN_WORDS = ('ban', 'suspend', 'frozen', 'freeze', 'terminated', 'blocked', 'disabled', 'restricted')
     for attempt in range(5):
         try:
-            r = await client.post(url, headers=hdrs, data=data)
+            r = await _login_chain_post(url, headers=hdrs, data=data)
             if r.status_code == 403:
                 print_error(f'[BANNED] Account {uid} HTTP 403')
                 mark_account_banned(uid, getattr(r, 'content', b'') or b'', 'oauth403')
@@ -2474,7 +2499,13 @@ async def network_log_event(uid, server_url, jwt, region='', force=False,
             'Content-Type': 'application/octet-stream',
         }
         try:
-            r = await _cli.post(url, headers=hdrs, data=body)
+            # Fresh-login telemetry rides the SAME SG proxy chain as the
+            # SSO grant + MajorLogin (mixed-geo = the13:55 ban vector);
+            # an explicit _client (registration/legacy paths) wins.
+            if _client is not None:
+                r = await _client.post(url, headers=hdrs, data=body)
+            else:
+                r = await _login_chain_post(url, headers=hdrs, data=body)
             logkey = f'{key}|{url}|{r.status_code}'
             if logkey not in _NLE_LOGGED:
                 _NLE_LOGGED.add(logkey)
@@ -2490,6 +2521,7 @@ async def network_log_event(uid, server_url, jwt, region='', force=False,
                                   f'{r.status_code} {_btxt}')
             if r.status_code == 200:
                 sent_ok = True
+                break   # one200 = upload presence; keep the chain under the caller's wait_for
             else:
                 _nle_cache_failure(key, server_url, jwt, region,
                                    event_type, payload)
@@ -2586,29 +2618,10 @@ async def send_majorlogin(data, release_version, server_url, uid=None):
         hdrs['Host'] = 'loginbp.ppmainecoonghj.com'
         # SG-lock geo rule: MajorLogin MUST exit an SG IP — a direct-LK
         # MajorLogin on an SG account is the protection-bypass BAN vector
-        # (8602266341/8602274571/8602285924). HAZU_LOGIN_PROXY = comma-
-        # separated failover list; if every proxy fails we fail the login
-        # (return None) — NEVER fall back to a direct connection.
-        _proxies = [p.strip() for p in os.environ.get(
-            'HAZU_LOGIN_PROXY',
-            'http://15.235.140.52:3128,http://8.222.175.80:6128').split(',') if p.strip()]
-        r = None
-        _px_err = None
-        for _px in _proxies:
-            try:
-                async with httpx.AsyncClient(proxy=_px, timeout=35.0) as _pc:
-                    r = await _pc.post(url, headers=hdrs, data=data)
-                break
-            except Exception as _pe:
-                _px_err = _pe
-                print_warning(f'[MAJORLOGIN] proxy {_px} failed: {type(_pe).__name__}: {str(_pe)[:90]}')
-                r = None
-        if r is None:
-            LAST_LOGIN_ERROR = ('all login proxies failed: '
-                                + (f'{type(_px_err).__name__}: {str(_px_err)[:90]}'
-                                   if _px_err else 'no proxy configured'))
-            print_error(f'[MAJORLOGIN] {LAST_LOGIN_ERROR}')
-            return None
+        # (8602266341/8602274571/8602285924). _login_chain_post = failover
+        # proxy list, NEVER direct; if every proxy fails it raises, the
+        # outer handler prints and returns None (login fails, no ban).
+        r = await _login_chain_post(url, headers=hdrs, data=data)
         if r.status_code != 200:
             reason = ''
             try:
@@ -8044,7 +8057,7 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
             try:
                 nle_ok = bool(await asyncio.wait_for(
                     network_log_event(uid, su, at, region=region_hint, force=True),
-                    timeout=10.0))
+                    timeout=30.0))
             except Exception:
                 nle_ok = False
             if nle_ok:
@@ -8234,7 +8247,7 @@ async def process_account_token(access_token):
             try:
                 nle_ok = bool(await asyncio.wait_for(
                     network_log_event(uid, su, access_token, force=True),
-                    timeout=10.0))
+                    timeout=30.0))
             except Exception:
                 nle_ok = False
             if nle_ok:
