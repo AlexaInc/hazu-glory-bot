@@ -1,23 +1,24 @@
-__pycache__/
+
+# CS reuse state (team code persists across restarts; not a credential)
+# runtime state — never commit (credentials/tokens/device ids)
+*.bak_*
+*.log
 *.pyc
 .pytest_cache/
 .venv/
-*.log
-
-# runtime state — never commit (credentials/tokens/device ids)
+__pycache__/
 accounts.json
-token_cache.json
-users.json
-devices.json
-glory.json
+accounts.json.bak*
+backups/
 clan_history.json
 clan_state.json
 coupons.json
-notices.json
-backups/
-teams/
+devices.json
+glory.json
 glory.json.tmp
-
-# CS reuse state (team code persists across restarts; not a credential)
+notices.json
 team_reuse_state.json
 team_reuse_state.json.tmp
+teams/
+token_cache.json
+users.json
