@@ -1418,6 +1418,11 @@ async def join_clan(jwt_token: str, clan_id: str, region: str = "BD", server_url
                     bot_state.log(f"[CLAN] Join Request Sent for Guild {clan_id} ({region})", "success")
                     return True, ""
                 text = await resp.text()
+                _t = (text or "").upper()
+                if any(m in _t for m in ("ALREADY_IN", "ALREADY_JOINED",
+                                        "SAME_CLAN_REQUEST", "CLAN_ALREADY_JOINED")):
+                    bot_state.log(f"[CLAN] Already a member of guild {clan_id} — OK", "success")
+                    return True, "already"
                 return False, text[:100]
     except Exception as e:
         return False, str(e)
