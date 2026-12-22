@@ -2484,6 +2484,11 @@ async def network_log_event(uid, server_url, jwt, region='', force=False,
     # (NetworkLogEvent + LogEvent), across every candidate host.
     _urls = [f'{b}/{p}' for b in _network_log_hosts(region, server_url)
              for p in (paths or ('NetworkLogEvent', 'LogEvent'))]
+    # Known-live host first: ggblueshark answers 200 while the
+    # ggpolarbear sibling is dead (NXDOMAIN direct / 500-503 via proxies)
+    # and used to burn the whole wait_for budget on proxy failovers
+    # (live 2026-12-19 14:21 -> LOGIN-GUARD withheld MajorLogin).
+    _urls.sort(key=lambda u: 0 if 'ggblueshark' in u else 1)
     _cli = _client or client
     sent_ok = False
     for url in _urls:
