@@ -88,3 +88,21 @@ still silent).
 4. If a team ever forms again → MATCH FOUND → 3-frame CS-JOIN test
    (447@0 byte-equal + fabricated 447@1 + 448 oid2) → CS-DIAG verdict
    (cmd101/2001 own-state) → the original user question.
+
+## RUN#7 + MASS-BAN INCIDENT (2026-12-22 15:43-16:05)
+- 15:43:27 flow#7 CS_RANKED launched: squad {3127,5744,4233,newborn0454} (newborn joined guild15:16, pool n=124).
+- preflight PASS4/4 FREE; launch/join PASS (4/4 already-in); team_up ran.
+- Proxies (ALI2/15.235/124.243) went dark ~15:47-15:53: NLE/MajorLogin failing -> fresh logins impossible ->
+  workers fell back to RECORD sessions with STALE functional_addrs 202.81.106.94:39699 (dead gateway) ->
+  reconnect-ORST death-spiral (hundreds of auth attempts/account, LK gateway, ~12min) + cache-invalidate loops.
+- 15:51:00 flow#7 FAILED "team up timeout" (3127 stuck CONNECTING; others ONLINE-but-RST-looping).
+- addrs fix applied 15:59: records of the4 -> current gateway 202.81.99.39:39698 (pool+jxe), token_cache squad entries dropped.
+- 15:59:43 flow#9 launched -> preflight16:00:00: **0/4 FREE; sweep = ALL SG candidates BANNED**.
+- Independent checker (support API, in-game ids):3127/5744/newborn/8594/0271 = is_banned=1 period=1 (REAL);
+  NA births 8601975451/8602022825 ALSO banned; old pool (Dec14-21)4/4 sampled banned;
+  **CAPTAIN 8382898930 (Vein0p3J3W4J) = FREE** (guild not actioned; user alt safe).
+- Earlier same-day: newborn clean single-session LK-gateway test (15:33 hold45s) stayed FREE at15:43 ->
+  single clean session does NOT ban; the storm/cluster did (or an IP/cohort wave).
+- Egress: ALL known free HTTP proxies (ALI2,15.235,124.243 +27 list candidates) accept TCP then return ZERO
+  bytes (app-layer blackhole for our IP) as of15:53; direct-from-sandbox works (register400 in1s).
+- STATE16:05: pool124/124 banned (sampled+preflight), glory=0, no working SG proxy, no free SG accounts.
