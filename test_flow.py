@@ -1017,7 +1017,16 @@ class FlowRunner:
         Scans disabled squad files too (`.json.disabled`) — the original
         squads are disabled before panel boot so THEY do not autoload; their
         group identity is still the right one for the flow's squad.
+
+        The flow's OWN guild_id always wins: the team-file scan used to
+        fall through to the "9001" placeholder (2026-12-23 flow#17: the
+        poisoned group_testflow_cs_ranked.json carried clan_id=9001 ->
+        workers spammed RequestJoinClan(9001) -> NF_CLAN_CLAN_NOT_FOUND
+        x145 while the real guild was fine).
         """
+        _g = str(getattr(self, "guild_id", "") or "").strip()
+        if _g and _g != "9001":
+            return _g
         best = ""
         try:
             for f in os.listdir(self._teams_dir):

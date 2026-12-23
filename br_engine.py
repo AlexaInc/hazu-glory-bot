@@ -337,6 +337,12 @@ _LEADER_ROOM_FRESH_S = 4.0
 # let the first adopter lock out the other squad mates — run#23 1/3); item assignment never
 # rebinds the name, so no nonlocal is needed anywhere.
 _ADOPTED_ROOM = {}
+# OB56 §30: server reply `0b00000004100b200b` = INITFAIL {2:11,4:11}
+# "cannot identify account" (bad st / bad aes keys / unparseable init).
+# Reconnecting with the SAME broken init never works — the rapid cycles
+# get the account banned (flow#17 live:3 accounts dead in4s). Record the
+# hit; the session-end handler STOPS the worker instead of cycling.
+_INITFAIL_TS: dict = {}
 
 
 def _leader_room_fresh(lroom, now=None, window=None) -> bool:
@@ -7466,6 +7472,14 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                     no_response_count = 0
                     if FRAME_LOG:
                         print_info(f'[FRAME-IN {uid_str}] len={pl} hex={hex_data}')
+                    if pl == 9 and data[:4] == b'\x0b\x00\x00\x00':
+                        _INITFAIL_TS[uid_str] = time.time()
+                        _au = str((current_account_data or {}).get('auth_uid') or '')
+                        if _au:
+                            _INITFAIL_TS[_au] = time.time()
+                        print_error(f'[FRAME-IN {uid_str}]0b INITFAIL '
+                                    f'{{2:11,4:11}} (OB56 §30 cannot-identify: '
+                                    f'bad st/aes in record) -> stop, no reconnect cycles')
                     # run#21 SG found-push fallback — evaluated on EVERY
                     # frame (heartbeats included). The match room already
                     # contains every squad member (found-frame f18×4 = all4
@@ -7861,6 +7875,14 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                 if 'Cache expired' in err_s:
                     print_warning(f'[LOGIN] Refreshing session for {uid_str}')
                     break
+                if time.time() - float(_INITFAIL_TS.get(str(uid_str), 0.0)) < 60.0:
+                    #0b INITFAIL already seen this session (OB56 §30): the
+                    # server cannot identify this account from our init —
+                    # the same bytes will be rejected forever, and each
+                    # quick retry is ban fuel (flow#17:3 dead in4s).
+                    print_warning(f'[LOGIN] {uid_str}: INITFAIL0b seen -> '
+                                  f'ending session, no reconnect cycle')
+                    break
                 if conn_opened_at and time.time() - conn_opened_at < 4.0 and (not is_clean_restart):
                     instant_drops += 1
                     if instant_drops >= 3:
@@ -7884,7 +7906,13 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                     reconnects = 0
                     await asyncio.sleep(0.5)
                     continue
-                await asyncio.sleep(bypass_human_reconnect_delay(reconnects))
+                if conn_opened_at and time.time() - conn_opened_at < 4.0:
+                    # Short-lived connection: rapid open/close cycles are
+                    # what the server wave-bans (flow#17 live). Back off
+                    # hard instead of the0.15-0.5s humanish delay.
+                    await asyncio.sleep(8.0)
+                else:
+                    await asyncio.sleep(bypass_human_reconnect_delay(reconnects))
             finally:
                 _team_active['flag'] = False
                 for tk in (team_coord_task, member_trigger_task):
@@ -8574,19 +8602,37 @@ async def account_loop_guest(uid, password, region_override=None, clan_override=
             if ad.get('account_id'):
                 bot_state.register_account(uid=str(ad['account_id']), nickname=ad.get('nickname', f"Player_{ad['account_id']}"), region=ad.get('region', 'BD'), level=ad.get('level', 1), exp=ad.get('exp', 0), likes=ad.get('likes', 0), token=ad.get('token'), auth_uid=str(uid))
             await run_account_worker(ad, uid, group_id=group_id, clan_id=clan_override)
-            # Pathological sessions (e.g. gateway 0b-reject loop from a broken
-            # registration) end every few seconds; stop instead of spinning.
-            _fast_ends.append(time.time())
-            _fast_ends = [t for t in _fast_ends if time.time() - t < 120.0]
-            if len(_fast_ends) >= 5:
-                print_error(f'Worker {uid}: {len(_fast_ends)} session ends within 120s -> stopping worker (permanently rejected account?)')
+            # OB56 §30: a 0b INITFAIL frame means the server cannot identify
+            # this account from our init (st/aes mismatch in the record).
+            # The same init is rejected forever, and the rapid reconnect
+            # cycles are what gets accounts banned (flow#17: 3 dead within
+            # 4s of their first 0b). STOP here; repair the record's
+            # server_time/aes_ak/iv_i (fresh MajorLogin), then relaunch.
+            if time.time() - float(_INITFAIL_TS.get(str(uid), 0.0)) < 60.0:
+                print_error(f'Worker {uid}: 0b INITFAIL on last session '
+                            f'(OB56 30 cannot-identify) -> stopping worker '
+                            f'(no reconnect cycles; repair record server_time/aes_ak/iv_i)')
+                _INITFAIL_TS.pop(str(uid), None)
                 try:
                     bot_state.update_status(str(uid), 'ERROR')
                 except Exception:
                     pass
                 break
-            print_warning(f'Session end {uid}, reconnect 0.15s')
-            await asyncio.sleep(0.15)
+            # Pathological sessions (e.g. gateway reject loop from a broken
+            # registration) end every few seconds; stop instead of spinning.
+            # Tightened 2026-12-23: 3 ends/60s (old 5/120 let the ban wave
+            # land first — flow#17).
+            _fast_ends.append(time.time())
+            _fast_ends = [t for t in _fast_ends if time.time() - t < 60.0]
+            if len(_fast_ends) >= 3:
+                print_error(f'Worker {uid}: {len(_fast_ends)} session ends within 60s -> stopping worker (permanently rejected account?)')
+                try:
+                    bot_state.update_status(str(uid), 'ERROR')
+                except Exception:
+                    pass
+                break
+            print_warning(f'Session end {uid}, reconnect 8s (churn guard)')
+            await asyncio.sleep(8.0)
         except asyncio.CancelledError:
             cur = asyncio.current_task()
             if cur is not None and not _task_cancelling(cur):
