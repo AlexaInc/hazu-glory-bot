@@ -1580,9 +1580,57 @@ async def version_config(region='ID'):
 def _login_proxies():
     # ALI2 first: the SG birth proxy these accounts were created through
     # (geo-continuity),15.235 as the live-verified fallback.
-    return [p.strip() for p in os.environ.get(
+    base = [p.strip() for p in os.environ.get(
         'HAZU_LOGIN_PROXY',
         'http://8.222.175.80:6128,http://15.235.140.52:3128').split(',') if p.strip()]
+    # Auto-hunter pool (/home/user/sg_proxy_hunter.py rewrites it every
+    # ~2.5min with verified-SG proxies): append so the chain gains fresh
+    # candidates while the classics flap. Entries older than15min are
+    # treated as stale and ignored.
+    try:
+        _p = '/home/user/sg_proxy_pool.txt'
+        if os.path.exists(_p) and (time.time() - os.path.getmtime(_p)) < 900:
+            with open(_p) as _f:
+                for _line in _f:
+                    _px = _line.split('#')[0].strip()
+                    if _px and _px not in base:
+                        base.append(_px)
+    except Exception:
+        pass
+    return base
+
+
+# ONE proxy per login attempt (2026-12-22 night bans): SSO grant, NLE and
+# MajorLogin must all exit the SAME IP. Independent per-call failover split
+# the chain across two IPs whenever a proxy flapped mid-login ->
+# protection-bypass verdicts. process_account_uid_pass pins this before the
+# chain starts; _login_chain_post obeys it and NEVER fails over to a second
+# IP while a pin is active (fail = abort the whole attempt instead).
+_CHAIN_PIN = {'proxy': None}
+
+
+def _chain_set_pin(px):
+    _CHAIN_PIN['proxy'] = px
+
+
+def _chain_clear_pin():
+    _CHAIN_PIN['proxy'] = None
+
+
+async def _pick_sg_proxy(timeout=6.0):
+    """Return a proxy that geo-verifies as SG RIGHT NOW, or None.
+    Tried in chain order (classics first - their exit IP equals the host
+    IP, so geo is deterministic whenever they are alive)."""
+    for px in _login_proxies():
+        try:
+            async with httpx.AsyncClient(proxy=px, timeout=timeout, verify=False) as gc:
+                r = await gc.get('http://ip-api.com/json/?fields=countryCode,query')
+                j = r.json()
+            if j.get('countryCode') == 'SG':
+                return px
+        except Exception:
+            continue
+    return None
 
 
 async def _login_chain_post(url, **kwargs):
@@ -1590,7 +1638,17 @@ async def _login_chain_post(url, **kwargs):
     The whole fresh-login chain (SSO grant, NLE telemetry, MajorLogin)
     must exit the SAME SG IP: a mixed-geo chain (SSO/NLE from LK +
     MajorLogin via SG proxy) banned8602390271 within60s live
-    2026-12-1913:55, while JXE's all-one-IP chain never bans."""
+    2026-12-1913:55, while JXE's all-one-IP chain never bans.
+    PINNED MODE: when _CHAIN_PIN is set, only that proxy is used - no
+    mid-chain failover to a second IP (same-IP rule above)."""
+    pin = _CHAIN_PIN.get('proxy')
+    if pin:
+        try:
+            async with httpx.AsyncClient(proxy=pin, timeout=35.0, verify=False) as pc:
+                return await pc.post(url, **kwargs)
+        except Exception as e:
+            print_warning(f'[LOGIN-PROXY] pinned {pin} for {url.split("//")[-1].split("/")[0]}: {type(e).__name__}: {str(e)[:70]} - aborting chain (no IP switch)')
+            raise
     last = None
     for _px in _login_proxies():
         try:
@@ -7798,14 +7856,13 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                 if conn_opened_at and time.time() - conn_opened_at < 4.0 and (not is_clean_restart):
                     instant_drops += 1
                     if instant_drops >= 3:
-                        print_warning(f'[LOGIN] {uid_str} dropped immediately {instant_drops}x -> invalidating cache & re-logging in')
-                        try:
-                            if current_account_data:
-                                for ck in (current_account_data.get('auth_uid'), current_account_data.get('account_id')):
-                                    if ck:
-                                        cache_invalidate(str(ck))
-                        except Exception:
-                            pass
+                        #2026-12-22 run#10: invalidating here forced a REAL
+                        # MajorLogin mid-run — with flappy egress that login
+                        # split/misgeo'd and the server issued protection-
+                        # bypass bans on the whole squad. Cached-token
+                        # reconnects never ban (0/6): keep the jwt, let the
+                        # outer loop rebuild the session from the record.
+                        print_warning(f'[LOGIN] {uid_str} dropped immediately {instant_drops}x -> reconnecting from cached session (NO re-login: mid-run MajorLogin is the ban vector)')
                         break
                 elif conn_opened_at and time.time() - conn_opened_at >= 10.0:
                     instant_drops = 0
@@ -8001,13 +8058,27 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
     global LAST_LOGIN_ERROR
     _ff = force_fresh or (str(uid) in _FORCE_FRESH_UIDS)
     if _ff:
-        # Keep the mark ARMED until this attempt SUCCEEDS (the discard
-        # happens right before `return ad`). Discarding up-front made any
-        # failed fresh chain (NLE guard / proxy error) fall back to the
-        # stale record cache on retry — old jwt + old gateway addrs ->
-        # the gateway RST loop (run#5 live 14:06). Retries stay spaced by
-        # the login backoffs (JXE's own major_login retries=3 likewise).
-        cache_invalidate(uid)
+        # EGRESS GATE (2026-12-22 night bans): a fresh chain may only start
+        # when ONE verified-SG proxy is available — the entire chain (SSO +
+        # NLE + MajorLogin) is then pinned to that single IP (_CHAIN_PIN).
+        # Without a proxy the attempt would either fail noisily or split
+        # across IPs (protection-bypass verdicts, run#10 live 21:06). When
+        # no proxy is alive: skip fresh, KEEP the mark armed (retry later
+        # when the hunter finds a window), ride the cached session —
+        # "cached-token logins never ban (0/6)" per the guard comment.
+        _pin = await _pick_sg_proxy()
+        if not _pin:
+            print_warning(f'[LOGIN-GUARD] {uid}: no verified-SG login proxy right now - fresh MajorLogin deferred, using cached session (mark stays armed)')
+            _ff = False  # local only; the _FORCE_FRESH_UIDS mark is untouched
+        else:
+            _chain_set_pin(_pin)
+            # Keep the mark ARMED until this attempt SUCCEEDS (the discard
+            # happens right before `return ad`). Discarding up-front made any
+            # failed fresh chain (NLE guard / proxy error) fall back to the
+            # stale record cache on retry — old jwt + old gateway addrs ->
+            # the gateway RST loop (run#5 live 14:06). Retries stay spaced by
+            # the login backoffs (JXE's own major_login retries=3 likewise).
+            cache_invalidate(uid)
     cached = None if _ff else cache_get(uid)
     if cached and cached.get('token') and cached.get('access_token'):
         if DEBUG_TEAM_PACKETS:
@@ -8082,6 +8153,9 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
             print_error(f'[LOGIN-GUARD] {uid}: {LAST_LOGIN_ERROR}')
             return None
         mresp = await send_majorlogin(lpd, rel, su, uid=uid)
+        # Chain complete (SSO+NLE+MajorLogin all exited the pinned IP):
+        # release the pin so between-login telemetry can failover normally.
+        _chain_clear_pin()
         if mresp == 'BANNED':
             return 'BANNED'
         if mresp is None:
