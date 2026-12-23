@@ -8068,8 +8068,17 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
         # "cached-token logins never ban (0/6)" per the guard comment.
         _pin = await _pick_sg_proxy()
         if not _pin:
-            print_warning(f'[LOGIN-GUARD] {uid}: no verified-SG login proxy right now - fresh MajorLogin deferred, using cached session (mark stays armed)')
-            _ff = False  # local only; the _FORCE_FRESH_UIDS mark is untouched
+            # DEFER = ride the cached session for the WHOLE run, and DROP the
+            # mark: a later retry-fresh MajorLogin (e.g. after formation-phase
+            # drops) would go out AFTER the account already carried direct
+            # game traffic -> login-IP/play-IP mismatch -> protection-bypass
+            # verdict -> squad cohort wave (flow#11 live 08:46:58: one
+            # post-drop majorlogin banned the uid and waved its team-mates).
+            # Cached-token logins never ban (0/6). The next flow launch arms
+            # its own fresh marks.
+            print_warning(f'[LOGIN-GUARD] {uid}: no verified-SG login proxy right now - fresh MajorLogin deferred, using cached session (mark dropped: no mid-run fresh)')
+            _FORCE_FRESH_UIDS.discard(str(uid))
+            _ff = False  # local only; the mark is gone
         else:
             _chain_set_pin(_pin)
             # Keep the mark ARMED until this attempt SUCCEEDS (the discard
