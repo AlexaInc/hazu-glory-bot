@@ -354,7 +354,7 @@ def _leader_room_fresh(lroom, now=None, window=None) -> bool:
     return (t - at) <= win
 TEAM_READY_DELAY = 0.1
 _accept_friend_request = True
-DEBUG_TEAM_PACKETS = False
+DEBUG_TEAM_PACKETS = True  # formation diagnosis: log decoded team frames
 # HAZU_FRAME_LOG=1 -> hex-dump EVERY inbound gateway frame (and the team
 # start-match packet). Used to diagnose matchmaking: shows exactly what the
 # server answers during a search instead of only what we send.
@@ -6564,7 +6564,15 @@ async def functional_battle_royale(addrs, starter_packet, account_region, client
                             await _team_member_join(uid_str, ts=ts, confirmed=True)
                     except Exception as e:
                         print_error(f'[SQUAD] create_team error: {e}')
-                    _cw_deadline = time.time() + 1.0
+                    # WAIT WINDOW (2026-12-22 field fix): yesterday's working
+                    # formations logged Forming -> team code in ~2s (bot-panel
+                    # logs20:00:07->09,18:44:18->19). The old1.0s window
+                    # expired BEFORE the server's reply landed, so every
+                    # attempt "missed", left the team, and re-created — the
+                    #1s-race churn that starved formation AND produced the
+                    # reconnect storms the server wave-bans (flow#12 live).
+                    # Give the reply4s to land; leave only if it never does.
+                    _cw_deadline = time.time() + 4.0
                     await asyncio.sleep(0.15)
                     while time.time() < _cw_deadline:
                         if not _team_active['flag'] or ts.get('epoch') != my_epoch:
