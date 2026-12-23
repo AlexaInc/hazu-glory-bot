@@ -663,16 +663,21 @@ class FlowRunner:
                                os.path.join(self._teams_dir, f + ".disabled"))
         except Exception:
             pass
-        # Real login required: the login window is the only place clientbp
-        # accepts the Homer equip (401 outside it). Invalidate squad caches
-        # AND arm the one-shot force-fresh marks so each worker performs
-        # exactly one paced MajorLogin per run (cache_get's accounts.json
-        # fallback would otherwise serve a cached jwt and skip the chain).
+        # Homer equip rides the GetLoginData-pooled connection (the
+        # "login window"), which the cached-session path ALSO opens —
+        # no fresh MajorLogin is required for it.
+        #
+        # NEVER arm force-fresh here (2026-12-23 flow#18 live): a fresh
+        # MajorLogin after an account carries any prior gateway/login
+        # history is the protection-bypass verdict vector — the marks
+        # fired at 15:09:46, all 4 squad accounts were banned within
+        # minutes (1264 first, cohort wave by 15:15). Cached-token
+        # logins never ban (0/6). Fresh chains belong to the birth and
+        # rescue scripts only, before any gateway traffic exists.
         try:
             import br_engine as _Bfe
             for _u in self.squad_uids:
                 _Bfe.cache_invalidate(_u)
-                _Bfe.force_fresh_once(_u)
         except Exception:
             pass
         team = build_team_dict(mode, selected, self._clan_for_mode())

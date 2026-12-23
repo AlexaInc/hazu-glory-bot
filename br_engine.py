@@ -8094,36 +8094,21 @@ async def process_account_uid_pass(uid, password, region_hint=None, force_fresh=
     global LAST_LOGIN_ERROR
     _ff = force_fresh or (str(uid) in _FORCE_FRESH_UIDS)
     if _ff:
-        # EGRESS GATE (2026-12-22 night bans): a fresh chain may only start
-        # when ONE verified-SG proxy is available — the entire chain (SSO +
-        # NLE + MajorLogin) is then pinned to that single IP (_CHAIN_PIN).
-        # Without a proxy the attempt would either fail noisily or split
-        # across IPs (protection-bypass verdicts, run#10 live 21:06). When
-        # no proxy is alive: skip fresh, KEEP the mark armed (retry later
-        # when the hunter finds a window), ride the cached session —
-        # "cached-token logins never ban (0/6)" per the guard comment.
-        _pin = await _pick_sg_proxy()
-        if not _pin:
-            # DEFER = ride the cached session for the WHOLE run, and DROP the
-            # mark: a later retry-fresh MajorLogin (e.g. after formation-phase
-            # drops) would go out AFTER the account already carried direct
-            # game traffic -> login-IP/play-IP mismatch -> protection-bypass
-            # verdict -> squad cohort wave (flow#11 live 08:46:58: one
-            # post-drop majorlogin banned the uid and waved its team-mates).
-            # Cached-token logins never ban (0/6). The next flow launch arms
-            # its own fresh marks.
-            print_warning(f'[LOGIN-GUARD] {uid}: no verified-SG login proxy right now - fresh MajorLogin deferred, using cached session (mark dropped: no mid-run fresh)')
-            _FORCE_FRESH_UIDS.discard(str(uid))
-            _ff = False  # local only; the mark is gone
-        else:
-            _chain_set_pin(_pin)
-            # Keep the mark ARMED until this attempt SUCCEEDS (the discard
-            # happens right before `return ad`). Discarding up-front made any
-            # failed fresh chain (NLE guard / proxy error) fall back to the
-            # stale record cache on retry — old jwt + old gateway addrs ->
-            # the gateway RST loop (run#5 live 14:06). Retries stay spaced by
-            # the login backoffs (JXE's own major_login retries=3 likewise).
-            cache_invalidate(uid)
+        # ALWAYS DEFER fresh MajorLogin inside the panel (2026-12-23
+        # flow#18 live): proxy AVAILABILITY is not the safety condition —
+        # the earlier gate let a fresh chain through at 15:09:46 because
+        # the hunter had a verified proxy, and the fresh MajorLogin after
+        # the accounts carried prior gateway/login history issued
+        # protection-bypass verdicts: all 4 squad accounts banned within
+        # minutes (1264 at 15:10:01, cohort wave complete by 15:15).
+        # Safety condition = the account has NEVER had a session, and
+        # that only happens in the birth/rescue scripts, outside the
+        # panel. Cached-token logins never ban (0/6). The GetLoginData
+        # "login window" the Homer equip rides opens on the cached path
+        # too, so nothing downstream needs a fresh chain.
+        print_warning(f'[LOGIN-GUARD] {uid}: fresh MajorLogin always deferred in-panel (mid-run verdict vector) - riding cached session (mark dropped)')
+        _FORCE_FRESH_UIDS.discard(str(uid))
+        _ff = False  # local only; the mark is gone
     cached = None if _ff else cache_get(uid)
     if cached and cached.get('token') and cached.get('access_token'):
         if DEBUG_TEAM_PACKETS:
