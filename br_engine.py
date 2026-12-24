@@ -411,7 +411,7 @@ def bypass_human_reconnect_delay(attempt):
         return min(attempt * 0.15, 0.5)
     return max(0.05, min(attempt * 0.15, 0.5) + random.uniform(-0.04, 0.08))
 GEN_uVer = '2022.3.47f1'
-GEN_GameVer = '1.135.4'  # current official remote_version (ver.php 2026-12-17)
+GEN_GameVer = '1.135.7'  # current official remote_version (ver.php 2026-12-24; MUST match loginbp min or sessions are not bootstrapped)
 GEN_ReleaseVer = 'OB56'
 # Wire ReleaseVersion pin for loginbp/clientbp HTTP endpoints (mirrors
 # guest_generator.WIRE_RELEASE_VERSION): latest_release_version (OB56)
@@ -2165,12 +2165,17 @@ async def get_payload(access_token, open_id, platform, version, lang_code='en', 
                 _spec = _ilu.spec_from_file_location('_jxe_gg_mod', '/home/user/jxe_sg/guest_generator.py')
                 _JXE_GG_MOD = _ilu.module_from_spec(_spec)
                 _spec.loader.exec_module(_JXE_GG_MOD)
-            # version = JXE Config.GAME_VERSION (NOT the live vercfg
-            # remote_version): that pair (1.135.3 / 2019121489) is what the
-            # account was registered with and what loginbp accepted live
-            # at12:01 today.
+            # version = LIVE remote_version: post 2026-12-23-afternoon
+            # deploy, loginbp stops bootstrapping stale-version logins
+            # (no bundle -> stub/0b sessions); race15 (2026-12-24) proved
+            # login declaring 1.135.7 establishes (bundle+states) while
+            # Config.GAME_VERSION=1.135.3 does not.
+            try:
+                _lv = _JXE_GG_MOD.fetch_version_config(region or 'SG')[1]
+            except Exception:
+                _lv = GEN_GameVer
             return _JXE_GG_MOD.build_login_and_data_payloads(
-                access_token, open_id, platform, _JXE_GG_MOD.Config.GAME_VERSION,
+                access_token, open_id, platform, str(_lv or GEN_GameVer),
                 lang_code, region,
                 device_id=jdev.get('unique_device_id'),
                 device_profile=jdev,
